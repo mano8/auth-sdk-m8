@@ -9,6 +9,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ---
 
+## [3.2.2] - 2026-12-01
+
+Maintenance release: pinned dependency and CI updates only. No API or
+behaviour change.
+
+### Changed
+
+- Runtime constraints (`constraints.txt`): `pyjwt` 2.13.0 → 2.15.1,
+  `python-dotenv` 1.2.2 → 1.2.4, `psycopg2-binary` 2.9.12 → 2.9.13,
+  `greenlet` 3.5.4 → 3.5.6.
+- Dev and CI constraints (`constraints-all.txt`): `pyjwt` 2.13.0 → 2.15.1,
+  `python-dotenv` 1.2.2 → 1.2.4, `psycopg2-binary` 2.9.12 → 2.9.13,
+  `greenlet` 3.5.3 → 3.5.6, `pyparsing` 3.3.2 → 3.3.3.
+- CI: `actions/setup-python` 7.0.0 → 7.1.0, `actions/upload-artifact`
+  7.0.1 → 7.0.2, `actions/download-artifact` 8.0.1 → 8.0.2,
+  `anchore/sbom-action` 0.24.2 → 0.24.3, `pypa/gh-action-pypi-publish`
+  pinned to its current `release/v1` commit.
+
+### Fixed
+
+- `auth_sdk_m8/testing/authorization_matrix.json` regenerated for the new
+  `sdk_version` and content checksum.
+
+---
+
 ## [3.2.1] - 2026-10-19
 
 Maintenance release: pinned dependency and CI updates only. No API or
