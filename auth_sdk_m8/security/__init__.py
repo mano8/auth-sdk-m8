@@ -4,6 +4,7 @@ from auth_sdk_m8.security.blacklist import AccessTokenBlacklist
 from auth_sdk_m8.security.consumer_auth import (
     INTERNAL_CLIENT_HEADER,
     INTERNAL_TOKEN_HEADER,
+    MAX_DIGESTS_PER_CLIENT,
     ConsumerAuthenticationError,
     ConsumerAuthError,
     ConsumerCredential,
@@ -31,6 +32,7 @@ from auth_sdk_m8.security.validation import TokenValidationConfig
 __all__ = [
     "INTERNAL_CLIENT_HEADER",
     "INTERNAL_TOKEN_HEADER",
+    "MAX_DIGESTS_PER_CLIENT",
     "AccessTokenBlacklist",
     "assert_secrets_distinct",
     "ConsumerAuthError",

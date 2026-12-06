@@ -31,6 +31,13 @@ Design notes
   runs a constant-time digest comparison (against a throwaway credential when the
   client id is unknown) and reports unknown-client and wrong-secret identically,
   so a caller cannot probe which client ids exist by timing or error shape.
+- **Rotation overlap.** One client id may hold up to two digests — the current
+  secret and the next one — so a secret is rotated with no window in which the
+  consumer is refused: add the new digest beside the old one, switch the
+  consumer, then remove the old digest. Every check hashes and compares against
+  exactly :data:`MAX_DIGESTS_PER_CLIENT` slots (a single-digest credential and
+  the unknown-id throwaway are padded), and never stops at the first match, so
+  timing reveals neither which slot matched nor whether an overlap is held.
 
 The FastAPI dependency that wires these into a route lives in
 :mod:`auth_sdk_m8.security.guards` (``make_consumer_authorizer``), keeping this
@@ -56,6 +63,9 @@ INTERNAL_TOKEN_HEADER = "X-Internal-Token"  # nosec B105 — header name, not a 
 _ALGORITHM = "sha256"
 _ENCODING_SEPARATOR = "$"
 _SALT_BYTES = 16
+
+#: Most digests one client id may hold: the current secret and the next one.
+MAX_DIGESTS_PER_CLIENT = 2
 
 
 class ConsumerScope(StrEnum):
@@ -96,6 +106,44 @@ def _hash_secret(secret: str, salt: bytes) -> str:
     return hashlib.sha256(salt + secret.encode("utf-8")).hexdigest()
 
 
+def _secret_list(material: object, what: str) -> list[str]:
+    """Coerce one value, or a list of at most two, into a list of strings.
+
+    A bare ``str`` is one value. A list or tuple holds one or two; an empty
+    list, a third value or a repeated value is refused.
+    """
+    if isinstance(material, str):
+        values = [material]
+    elif isinstance(material, list | tuple):
+        values = list(material)
+    else:
+        raise TypeError(f"{what} must be a string or a list of at most two strings")
+    if not all(isinstance(value, str) for value in values):
+        raise TypeError(f"{what} must be a string or a list of at most two strings")
+    if not values or len(values) > MAX_DIGESTS_PER_CLIENT:
+        raise ValueError(
+            f"{what} must hold between 1 and {MAX_DIGESTS_PER_CLIENT} values, "
+            f"got {len(values)}"
+        )
+    if len(set(values)) != len(values):
+        raise ValueError(f"{what} repeats a value")
+    return values
+
+
+def _parse_encoded(encoded: str) -> tuple[str, str]:
+    """Split one ``sha256$<salt_hex>$<digest_hex>`` string into ``(salt, digest)``."""
+    algorithm, _, rest = encoded.partition(_ENCODING_SEPARATOR)
+    salt_hex, _, digest = rest.partition(_ENCODING_SEPARATOR)
+    if algorithm != _ALGORITHM or not salt_hex or not digest:
+        raise ValueError("encoded secret must be 'sha256$<salt_hex>$<digest_hex>'")
+    try:
+        bytes.fromhex(salt_hex)
+        bytes.fromhex(digest)
+    except ValueError as exc:
+        raise ValueError("encoded secret salt/digest must be hex") from exc
+    return salt_hex, digest
+
+
 def _normalise_scopes(scopes: object) -> frozenset[str]:
     """Coerce a scope, or iterable of scopes, into a ``frozenset[str]``.
 
@@ -112,18 +160,47 @@ def _normalise_scopes(scopes: object) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class ConsumerCredential:
-    """One consumer's hashed bootstrap secret and the scopes it is granted."""
+    """One consumer's hashed bootstrap secret(s) and the scopes it is granted.
+
+    ``salt``/``digest`` hold the first secret. During a rotation overlap,
+    ``next_salt``/``next_digest`` hold the second one; both are ``None``
+    otherwise. Either secret verifies.
+    """
 
     client_id: str
     digest: str
     salt: str
     scopes: frozenset[str] = field(default_factory=frozenset)
+    next_digest: str | None = None
+    next_salt: str | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a half-set second digest or a repeated digest."""
+        if (self.next_digest is None) != (self.next_salt is None):
+            raise ValueError("next_digest and next_salt must be set together")
+        if self.next_digest is not None and (self.next_salt, self.next_digest) == (
+            self.salt,
+            self.digest,
+        ):
+            raise ValueError("a consumer credential repeats a digest")
+
+    @property
+    def held_digests(self) -> tuple[tuple[str, str], ...]:
+        """Return the ``(salt_hex, digest_hex)`` pairs held, one or two."""
+        if self.next_digest is None or self.next_salt is None:
+            return ((self.salt, self.digest),)
+        return ((self.salt, self.digest), (self.next_salt, self.next_digest))
+
+    @property
+    def digest_count(self) -> int:
+        """Return how many digests this credential holds (``1`` or ``2``)."""
+        return len(self.held_digests)
 
     @classmethod
     def create(
         cls,
         client_id: str,
-        secret: str,
+        secret: str | list[str] | tuple[str, ...],
         scopes: object = (),
         *,
         salt: bytes | None = None,
@@ -133,71 +210,103 @@ class ConsumerCredential:
         Args:
             client_id: Non-empty consumer identifier (the ``X-Internal-Client``
                 value).
-            secret: Non-empty plaintext bootstrap secret.
+            secret: Non-empty plaintext bootstrap secret, or a list of two
+                distinct ones during a rotation overlap.
             scopes: A scope, or iterable of scopes, to grant (default: none).
             salt: Explicit salt bytes; a random 16-byte salt is generated when
                 omitted. Pass this only to reproduce a known digest (tests).
+                With two secrets, the second gets its own random salt.
 
         Returns:
-            A frozen :class:`ConsumerCredential` holding the salted digest.
+            A frozen :class:`ConsumerCredential` holding the salted digest(s).
         """
         if not client_id:
             raise ValueError("client_id must be a non-empty string")
         if not secret:
             raise ValueError("secret must be a non-empty string")
+        values = _secret_list(secret, "secret")
+        if not all(values):
+            raise ValueError("secret must be a non-empty string")
         salt_bytes = salt if salt is not None else secrets.token_bytes(_SALT_BYTES)
+        next_salt = next_digest = None
+        if len(values) == MAX_DIGESTS_PER_CLIENT:
+            next_bytes = secrets.token_bytes(_SALT_BYTES)
+            next_salt, next_digest = (
+                next_bytes.hex(),
+                _hash_secret(values[1], next_bytes),
+            )
         return cls(
             client_id=client_id,
-            digest=_hash_secret(secret, salt_bytes),
+            digest=_hash_secret(values[0], salt_bytes),
             salt=salt_bytes.hex(),
             scopes=_normalise_scopes(scopes),
+            next_digest=next_digest,
+            next_salt=next_salt,
         )
 
     @classmethod
     def from_encoded(
         cls,
         client_id: str,
-        encoded: str,
+        encoded: str | list[str] | tuple[str, ...],
         scopes: object = (),
     ) -> ConsumerCredential:
-        """Build a credential from a stored ``sha256$<salt>$<digest>`` string.
+        """Build a credential from stored ``sha256$<salt>$<digest>`` string(s).
 
         This is the load path: the issuer persists :attr:`encoded_secret` and
         rebuilds the registry from those strings without ever holding the
-        plaintext.
+        plaintext. *encoded* is one string, or a list of at most two during a
+        rotation overlap; a third digest or a repeated digest is refused.
         """
-        algorithm, _, rest = encoded.partition(_ENCODING_SEPARATOR)
-        salt_hex, _, digest = rest.partition(_ENCODING_SEPARATOR)
-        if algorithm != _ALGORITHM or not salt_hex or not digest:
-            raise ValueError("encoded secret must be 'sha256$<salt_hex>$<digest_hex>'")
-        try:
-            bytes.fromhex(salt_hex)
-            bytes.fromhex(digest)
-        except ValueError as exc:
-            raise ValueError("encoded secret salt/digest must be hex") from exc
+        values = _secret_list(encoded, "encoded secret")
+        pairs = [_parse_encoded(value) for value in values]
+        if len({digest.lower() for _, digest in pairs}) != len(pairs):
+            raise ValueError("encoded secret repeats a digest")
+        salt_hex, digest = pairs[0]
+        next_salt, next_digest = pairs[1] if len(pairs) > 1 else (None, None)
         return cls(
             client_id=client_id,
             digest=digest,
             salt=salt_hex,
             scopes=_normalise_scopes(scopes),
+            next_digest=next_digest,
+            next_salt=next_salt,
         )
 
     @property
     def encoded_secret(self) -> str:
-        """Return the portable ``sha256$<salt_hex>$<digest_hex>`` form."""
+        """Return the first digest's portable ``sha256$<salt_hex>$<digest_hex>`` form."""
+        return self.encoded_secrets[0]
+
+    @property
+    def encoded_secrets(self) -> tuple[str, ...]:
+        """Return every held digest in its portable encoded form (one or two)."""
         sep = _ENCODING_SEPARATOR
-        return f"{_ALGORITHM}{sep}{self.salt}{sep}{self.digest}"
+        return tuple(
+            f"{_ALGORITHM}{sep}{salt}{sep}{digest}"
+            for salt, digest in self.held_digests
+        )
 
     def verify_secret(self, provided: str | None) -> bool:
-        """Constant-time check that *provided* hashes to this credential's digest.
+        """Constant-time check that *provided* hashes to one of the held digests.
 
-        A missing/empty value never matches. The comparison runs in constant
-        time via :func:`secrets.compare_digest`.
+        A missing/empty value never matches. Otherwise exactly
+        :data:`MAX_DIGESTS_PER_CLIENT` hash-and-compare operations run, each via
+        :func:`secrets.compare_digest`, whichever slot matches and however many
+        digests are held: the loop never stops at the first match, and a
+        single-digest credential pads the second slot with a comparison whose
+        result is discarded.
         """
         if not provided:
             return False
-        candidate = _hash_secret(provided, bytes.fromhex(self.salt))
-        return secrets.compare_digest(candidate, self.digest)
+        held = self.held_digests
+        matched = False
+        for index in range(MAX_DIGESTS_PER_CLIENT):
+            salt_hex, digest = held[index] if index < len(held) else held[0]
+            candidate = _hash_secret(provided, bytes.fromhex(salt_hex))
+            equal = secrets.compare_digest(candidate, digest)
+            matched |= equal and index < len(held)
+        return matched
 
     def has_scope(self, scope: object) -> bool:
         """Return whether this credential was granted *scope*."""
@@ -208,7 +317,11 @@ def _build_credentials(
     mapping: Mapping[str, object],
     factory: object,
 ) -> list[ConsumerCredential]:
-    """Build credentials from a ``client_id → material | (material, scopes)`` map."""
+    """Build credentials from a ``client_id → material | (material, scopes)`` map.
+
+    *material* is one value or a **list** of at most two (a rotation overlap);
+    a tuple value is always read as ``(material, scopes)``.
+    """
     credentials: list[ConsumerCredential] = []
     for client_id, value in mapping.items():
         if isinstance(value, tuple):
@@ -232,7 +345,11 @@ class ConsumerCredentialRegistry:
         self._dummy = ConsumerCredential.create("\x00dummy", secrets.token_hex(32))
 
     def register(self, credential: ConsumerCredential) -> ConsumerCredentialRegistry:
-        """Add *credential*, raising on a duplicate client id."""
+        """Add *credential*, raising on a duplicate client id.
+
+        A rotation overlap is one credential holding two digests, never two
+        credentials under one id.
+        """
         if credential.client_id in self._by_id:
             raise ValueError(
                 f"duplicate consumer credential for {credential.client_id!r}"
@@ -244,8 +361,8 @@ class ConsumerCredentialRegistry:
     def from_secrets(cls, mapping: Mapping[str, object]) -> ConsumerCredentialRegistry:
         """Build a registry by hashing plaintext secrets from a mapping.
 
-        Each value is either the plaintext secret, or a ``(secret, scopes)``
-        tuple. Convenience for tests/bootstrap; production loads hashed strings
+        Each value is either the plaintext secret (or a list of two during a
+        rotation overlap), or a ``(secret, scopes)`` tuple. Convenience for tests/bootstrap; production loads hashed strings
         via :meth:`from_encoded`.
         """
         return cls(_build_credentials(mapping, ConsumerCredential.create))
@@ -254,8 +371,8 @@ class ConsumerCredentialRegistry:
     def from_encoded(cls, mapping: Mapping[str, object]) -> ConsumerCredentialRegistry:
         """Build a registry from stored ``sha256$<salt>$<digest>`` strings.
 
-        Each value is either the encoded string, or an ``(encoded, scopes)``
-        tuple.
+        Each value is either the encoded string (or a list of at most two during
+        a rotation overlap), or an ``(encoded, scopes)`` tuple.
         """
         return cls(_build_credentials(mapping, ConsumerCredential.from_encoded))
 
@@ -263,6 +380,15 @@ class ConsumerCredentialRegistry:
     def client_ids(self) -> frozenset[str]:
         """Return the set of registered consumer ids."""
         return frozenset(self._by_id)
+
+    @property
+    def overlapping_client_ids(self) -> frozenset[str]:
+        """Return the ids whose credential holds two digests (a rotation in progress)."""
+        return frozenset(
+            client_id
+            for client_id, credential in self._by_id.items()
+            if credential.digest_count > 1
+        )
 
     def get(self, client_id: str) -> ConsumerCredential | None:
         """Return the credential for *client_id*, or ``None`` if unregistered."""
