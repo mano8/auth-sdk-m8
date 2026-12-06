@@ -128,3 +128,54 @@ def test_constraints_no_custom_index_url() -> None:
         assert "--extra-index-url" not in content, (
             f"{name}: must not contain --extra-index-url (public PyPI only)."
         )
+
+
+# ── SBOM declares the package and its licence (T34a) ────────────────────────
+
+
+def _sbom_steps() -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = _load_yaml(PIPY_YML)["jobs"]["sbom"]["steps"]
+    return steps
+
+
+def test_release_sbom_scans_the_wheel_not_the_checkout() -> None:
+    """The SBOM scans the installed wheel, so it declares the package licence.
+
+    A checkout scan catalogs only the workflow files' actions and never
+    declares ``auth-sdk-m8`` or its MIT licence.
+    """
+    wf = _load_yaml(PIPY_YML)
+    job = wf["jobs"]["sbom"]
+    assert "id-token" not in job["permissions"]
+    steps = _sbom_steps()
+    assert not any(s.get("uses", "").startswith("actions/checkout@") for s in steps)
+    install = next(s["run"] for s in steps if "--target sbom-root" in s.get("run", ""))
+    assert "dist/*.whl" in install
+    assert "[all]" in install
+    action = next(
+        s for s in steps if s.get("uses", "").startswith("anchore/sbom-action@")
+    )
+    assert action["with"]["format"] == "spdx-json"
+    assert action["with"]["path"] == "sbom-root"
+    assert action["with"]["upload-release-assets"] is False
+    names = [s.get("name", "") for s in steps]
+    check = names.index("Check the SBOM declares this release under MIT")
+    attach = names.index("Attach the SBOM to the release")
+    assert steps.index(action) < check < attach
+    assert '"MIT"' in steps[check]["run"]
+    assert '"auth-sdk-m8"' in steps[check]["run"]
+    assert "gh release upload" in steps[attach]["run"]
+
+
+def test_pypi_publish_waits_for_the_checked_sbom() -> None:
+    """PyPI publishes only after the SBOM is checked and attached."""
+    needs = _load_yaml(PIPY_YML)["jobs"]["pypi-publish"]["needs"]
+    assert set(needs) == {"release-build", "sbom"}
+
+
+def test_pyproject_declares_spdx_mit_license() -> None:
+    """``pyproject.toml`` uses the SPDX expression, not a classifier (PEP 639)."""
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'license = "MIT"' in text
+    assert 'license-files = ["LICENSE"]' in text
+    assert "License ::" not in text

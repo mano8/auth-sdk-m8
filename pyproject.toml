@@ -7,14 +7,14 @@ name = "auth-sdk-m8"
 version = "3.2.2"
 description = "Shared authentication schemas, JWT utilities and FastAPI base components for m8 microservices."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Eli Serra", email = "e.serra173@gmail.com" }]
 requires-python = ">=3.12"
 keywords = ["fastapi", "auth", "jwt", "microservices", "pydantic"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
