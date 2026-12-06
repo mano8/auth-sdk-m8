@@ -15,7 +15,9 @@ primitives; it does not own network controls, secret storage, or key rotation pr
   `make_consumer_authorizer` (per-consumer scope enforcement for `/private/*`). These guards hold
   regardless of which reverse proxy is in front.
 - Per-consumer credential verification (`ConsumerCredentialRegistry`) — salted SHA-256
-  (Secure Hash Algorithm) digests, constant-time comparison, deny-by-default scope model.
+  (Secure Hash Algorithm) digests, constant-time comparison, deny-by-default scope model. One
+  client id may hold up to two digests (the current secret and the next one), so a rotation needs
+  no refusal window; every check compares against both slots and never stops at the first match.
 - Response security headers — `add_security_headers_middleware` attaches hardening headers at the
   ASGI (Asynchronous Server Gateway Interface) layer so they apply even to errors raised before a
   route handler.
@@ -283,6 +285,28 @@ which network layer provides mTLS.
    `ConsumerScope.INTROSPECTION`). It cannot forge tokens or access other consumers' operations.
 2. **Containment** — remove the entry from `ConsumerCredentialRegistry` and deploy a new
    credential for the affected consumer. No other consumer is affected.
+
+### Rotating a per-consumer credential with no refusal window
+
+Planned rotation uses the two-digest overlap (`MAX_DIGESTS_PER_CLIENT = 2`, since 3.3.0). The
+verifier's configuration lists one encoded digest or a list of two for a client id;
+`ConsumerCredential.from_encoded` refuses a third digest or a repeated one at load, and the
+registry still refuses a duplicate client id.
+
+1. Generate the new secret and its `sha256$<salt>$<digest>` encoding.
+2. List the new digest beside the old one for that client id, and restart the verifier. Both
+   secrets now authenticate.
+3. Switch the consumer to the new secret.
+4. Remove the old digest, and restart the verifier again.
+
+`ConsumerCredentialRegistry.overlapping_client_ids` names the ids that still hold two digests, so
+a verifier can report an overlap left in place. After a **leak**, do not overlap: replace the
+digest outright (above), because the leaked secret would stay valid for the whole overlap.
+
+Timing: every `verify_secret` call runs exactly two hash-and-compare operations, whether the id
+holds one digest (the second slot is padded and its result discarded), two digests, or is unknown
+(the throwaway credential), so timing reveals neither which slot matched nor whether an overlap is
+held.
 
 ---
 

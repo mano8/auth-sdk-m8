@@ -7,10 +7,14 @@ guarantee. The FastAPI dependency that wires these into a route is exercised in
 ``test_security_guards.py``.
 """
 
+import secrets as stdlib_secrets
+
 import pytest
 
+from auth_sdk_m8.security import consumer_auth
 from auth_sdk_m8.security.consumer_auth import (
     INTERNAL_CLIENT_HEADER,
+    MAX_DIGESTS_PER_CLIENT,
     ConsumerAuthenticationError,
     ConsumerCredential,
     ConsumerCredentialRegistry,
@@ -309,3 +313,233 @@ def test_authorize_scope_violation_raises_scope_error() -> None:
     # svc-a is introspection-only; user-create must be denied.
     with pytest.raises(ConsumerScopeError, match="lacks scope 'user-create'"):
         registry.authorize("svc-a", SECRET_A, ConsumerScope.USER_CREATE)
+
+
+# ── rotation overlap: two digests per client id (T34c) ───────────────────────
+
+SECRET_NEXT = "consumer-a-bootstrap-secret-value-next"
+OTHER_SALT = bytes(range(16, 32))
+
+
+def _overlap_credential() -> ConsumerCredential:
+    old = ConsumerCredential.create("svc-a", SECRET_A, salt=FIXED_SALT)
+    new = ConsumerCredential.create("svc-a", SECRET_NEXT, salt=OTHER_SALT)
+    return ConsumerCredential.from_encoded(
+        "svc-a",
+        [old.encoded_secret, new.encoded_secret],
+        ConsumerScope.INTROSPECTION,
+    )
+
+
+def _count_comparisons(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    calls: list[tuple[str, str]] = []
+    original = stdlib_secrets.compare_digest
+
+    def spy(a: str, b: str) -> bool:
+        calls.append((a, b))
+        return original(a, b)
+
+    monkeypatch.setattr(consumer_auth.secrets, "compare_digest", spy)
+    return calls
+
+
+def test_max_digests_per_client_is_two() -> None:
+    assert MAX_DIGESTS_PER_CLIENT == 2
+
+
+def test_overlap_either_secret_verifies_and_no_other() -> None:
+    cred = _overlap_credential()
+    assert cred.digest_count == 2
+    assert cred.verify_secret(SECRET_A) is True
+    assert cred.verify_secret(SECRET_NEXT) is True
+    assert cred.verify_secret(SECRET_B) is False
+    assert cred.verify_secret("") is False
+
+
+def test_overlap_order_does_not_matter() -> None:
+    old = ConsumerCredential.create("svc-a", SECRET_A)
+    new = ConsumerCredential.create("svc-a", SECRET_NEXT)
+    cred = ConsumerCredential.from_encoded(
+        "svc-a", [new.encoded_secret, old.encoded_secret]
+    )
+    assert cred.verify_secret(SECRET_A) is True
+    assert cred.verify_secret(SECRET_NEXT) is True
+
+
+@pytest.mark.parametrize("provided", [SECRET_A, SECRET_NEXT, SECRET_B])
+def test_overlap_compares_both_digests_on_match_and_mismatch(
+    monkeypatch: pytest.MonkeyPatch, provided: str
+) -> None:
+    cred = _overlap_credential()
+    calls = _count_comparisons(monkeypatch)
+    cred.verify_secret(provided)
+    # Never stops at the first match: both held digests are compared.
+    assert [digest for _, digest in calls] == [cred.digest, cred.next_digest]
+
+
+@pytest.mark.parametrize("provided", [SECRET_A, SECRET_B])
+def test_single_digest_is_padded_to_the_same_comparison_count(
+    monkeypatch: pytest.MonkeyPatch, provided: str
+) -> None:
+    cred = ConsumerCredential.create("svc-a", SECRET_A)
+    calls = _count_comparisons(monkeypatch)
+    cred.verify_secret(provided)
+    assert len(calls) == MAX_DIGESTS_PER_CLIENT
+
+
+def test_single_digest_padding_never_adds_a_match() -> None:
+    cred = ConsumerCredential.create("svc-a", SECRET_A)
+    assert cred.digest_count == 1
+    assert cred.next_digest is None and cred.next_salt is None
+    assert cred.verify_secret(SECRET_A) is True
+    assert cred.verify_secret(SECRET_B) is False
+
+
+@pytest.mark.parametrize("client_id", ["svc-a", "svc-overlap", "ghost"])
+def test_registry_verify_runs_the_same_comparison_count(
+    monkeypatch: pytest.MonkeyPatch, client_id: str
+) -> None:
+    # Known single digest, known overlap and unknown id all cost the same.
+    overlap = _overlap_credential()
+    registry = ConsumerCredentialRegistry(
+        [
+            ConsumerCredential.create("svc-a", SECRET_A),
+            ConsumerCredential.from_encoded(
+                "svc-overlap", list(overlap.encoded_secrets)
+            ),
+        ]
+    )
+    calls = _count_comparisons(monkeypatch)
+    registry.verify(client_id, "wrong-secret")
+    assert len(calls) == MAX_DIGESTS_PER_CLIENT
+
+
+def test_three_encoded_digests_are_refused() -> None:
+    encoded = [
+        ConsumerCredential.create("svc-a", secret).encoded_secret
+        for secret in (SECRET_A, SECRET_B, SECRET_NEXT)
+    ]
+    with pytest.raises(ValueError, match="between 1 and 2"):
+        ConsumerCredential.from_encoded("svc-a", encoded)
+    with pytest.raises(ValueError, match="between 1 and 2"):
+        ConsumerCredentialRegistry.from_encoded({"svc-a": encoded})
+
+
+def test_empty_encoded_list_is_refused() -> None:
+    with pytest.raises(ValueError, match="between 1 and 2"):
+        ConsumerCredential.from_encoded("svc-a", [])
+
+
+def test_repeated_encoded_digest_is_refused() -> None:
+    encoded = ConsumerCredential.create("svc-a", SECRET_A).encoded_secret
+    with pytest.raises(ValueError, match="repeats a value"):
+        ConsumerCredential.from_encoded("svc-a", [encoded, encoded])
+
+
+def test_same_digest_under_another_salt_is_refused() -> None:
+    cred = ConsumerCredential.create("svc-a", SECRET_A, salt=FIXED_SALT)
+    twin = f"sha256${OTHER_SALT.hex()}${cred.digest.upper()}"
+    with pytest.raises(ValueError, match="repeats a digest"):
+        ConsumerCredential.from_encoded("svc-a", [cred.encoded_secret, twin])
+
+
+@pytest.mark.parametrize("bad", ["md5$00$ab", "sha256$zz$ab"])
+def test_a_malformed_second_digest_is_refused(bad: str) -> None:
+    good = ConsumerCredential.create("svc-a", SECRET_A).encoded_secret
+    with pytest.raises(ValueError):
+        ConsumerCredential.from_encoded("svc-a", [good, bad])
+
+
+@pytest.mark.parametrize("material", [123, ["sha256$00$ab", 7], {"a": 1}])
+def test_non_string_material_is_refused(material: object) -> None:
+    with pytest.raises(TypeError, match="list of at most two"):
+        ConsumerCredential.from_encoded("svc-a", material)  # type: ignore[arg-type]
+
+
+def test_encoded_secrets_round_trip_both_digests() -> None:
+    cred = _overlap_credential()
+    assert cred.encoded_secret == cred.encoded_secrets[0]
+    rebuilt = ConsumerCredential.from_encoded("svc-a", list(cred.encoded_secrets))
+    assert rebuilt.held_digests == cred.held_digests
+    assert rebuilt.verify_secret(SECRET_NEXT) is True
+
+
+def test_single_digest_encoded_secrets_has_one_entry() -> None:
+    cred = ConsumerCredential.create("svc-a", SECRET_A, salt=FIXED_SALT)
+    assert cred.encoded_secrets == (cred.encoded_secret,)
+
+
+def test_create_with_two_secrets() -> None:
+    cred = ConsumerCredential.create("svc-a", [SECRET_A, SECRET_NEXT], salt=FIXED_SALT)
+    assert cred.salt == FIXED_SALT.hex()
+    assert cred.next_salt is not None and cred.next_salt != cred.salt
+    assert cred.verify_secret(SECRET_A) is True
+    assert cred.verify_secret(SECRET_NEXT) is True
+    assert cred.verify_secret(SECRET_B) is False
+
+
+@pytest.mark.parametrize(
+    ("secret", "error", "match"),
+    [
+        ([SECRET_A, SECRET_A], ValueError, "repeats a value"),
+        ([SECRET_A, ""], ValueError, "non-empty"),
+        ([SECRET_A, SECRET_B, SECRET_NEXT], ValueError, "between 1 and 2"),
+    ],
+)
+def test_create_refuses_bad_secret_lists(secret, error, match) -> None:
+    with pytest.raises(error, match=match):
+        ConsumerCredential.create("svc-a", secret)
+
+
+def test_half_set_next_digest_is_refused() -> None:
+    cred = ConsumerCredential.create("svc-a", SECRET_A)
+    with pytest.raises(ValueError, match="set together"):
+        ConsumerCredential("svc-a", cred.digest, cred.salt, next_digest=cred.digest)
+
+
+def test_constructor_refuses_a_repeated_pair() -> None:
+    cred = ConsumerCredential.create("svc-a", SECRET_A)
+    with pytest.raises(ValueError, match="repeats a digest"):
+        ConsumerCredential(
+            "svc-a",
+            cred.digest,
+            cred.salt,
+            next_digest=cred.digest,
+            next_salt=cred.salt,
+        )
+
+
+def test_registry_still_refuses_a_duplicate_id_during_overlap() -> None:
+    overlap = _overlap_credential()
+    with pytest.raises(ValueError, match="duplicate consumer credential"):
+        ConsumerCredentialRegistry(
+            [overlap, ConsumerCredential.create("svc-a", SECRET_B)]
+        )
+
+
+def test_registry_from_encoded_accepts_a_list_and_reports_overlaps() -> None:
+    overlap = _overlap_credential()
+    single = ConsumerCredential.create("svc-b", SECRET_B)
+    registry = ConsumerCredentialRegistry.from_encoded(
+        {
+            "svc-a": (list(overlap.encoded_secrets), [ConsumerScope.INTROSPECTION]),
+            "svc-b": single.encoded_secret,
+        }
+    )
+    assert registry.overlapping_client_ids == frozenset({"svc-a"})
+    assert registry.authorize("svc-a", SECRET_A, ConsumerScope.INTROSPECTION)
+    assert registry.authorize("svc-a", SECRET_NEXT, ConsumerScope.INTROSPECTION)
+    assert registry.verify("svc-a", SECRET_B) is None
+    assert registry.verify("svc-b", SECRET_B) is not None
+
+
+def test_registry_from_secrets_accepts_a_list() -> None:
+    registry = ConsumerCredentialRegistry.from_secrets(
+        {"svc-a": [SECRET_A, SECRET_NEXT]}
+    )
+    assert registry.overlapping_client_ids == frozenset({"svc-a"})
+    assert registry.verify("svc-a", SECRET_NEXT) is not None
+
+
+def test_single_digest_registry_reports_no_overlap() -> None:
+    assert _two_consumer_registry().overlapping_client_ids == frozenset()
