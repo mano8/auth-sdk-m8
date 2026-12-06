@@ -9,6 +9,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ---
 
+## [3.2.3] - 2026-12-06
+
+Metadata and release-workflow release. No API or behaviour change.
+
+### Changed
+
+- Packaging: `pyproject.toml` declares `license = "MIT"` and
+  `license-files = ["LICENSE"]` (PEP 639) and drops the `License ::`
+  classifier, so the wheel carries `License-Expression: MIT`. The licence
+  itself is unchanged.
+- CI: the release `sbom` job scans the built wheel installed with its `[all]`
+  extras, not the checkout, and checks the SBOM declares `auth-sdk-m8` at the
+  tag's version under `MIT` before attaching it. `pypi-publish` waits for it,
+  so a release whose SBOM fails the check publishes nothing to PyPI.
+
+### Fixed
+
+- The release SBOM listed only GitHub Actions and left the root package at
+  `NOASSERTION`; it now declares the package, its licence and its runtime
+  dependencies.
+
+---
+
 ## [3.2.2] - 2026-12-01
 
 Maintenance release: pinned dependency and CI updates only. No API or
