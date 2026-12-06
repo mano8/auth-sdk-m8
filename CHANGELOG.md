@@ -9,6 +9,44 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ---
 
+## [3.3.0] - 2026-12-06
+
+Minor release: per-consumer credentials can be rotated with no refusal window.
+Additive; a single-digest configuration behaves as before.
+
+### Added
+
+- `ConsumerCredential` holds up to two digests for one client id — the current
+  secret and the next one — through the new optional `next_digest` /
+  `next_salt` fields. `ConsumerCredential.from_encoded` and
+  `ConsumerCredentialRegistry.from_encoded` accept one encoded string or a
+  **list** of at most two; `create` / `from_secrets` accept a list of two
+  plaintext secrets. A third digest, an empty list or a repeated digest is
+  refused at load. A tuple value in a registry mapping is still read as
+  `(material, scopes)`.
+- `ConsumerCredential.encoded_secrets`, `held_digests` and `digest_count`;
+  `ConsumerCredentialRegistry.overlapping_client_ids`, which names the ids
+  holding two digests so an overlap left in place can be reported.
+- `MAX_DIGESTS_PER_CLIENT` (`2`), exported from `auth_sdk_m8.security`.
+
+### Changed
+
+- `ConsumerCredential.verify_secret` always runs exactly two constant-time
+  hash-and-compare operations and never stops at the first match. A
+  single-digest credential pads the second slot (its result is discarded), and
+  the registry's unknown-id throwaway does the same, so timing reveals neither
+  which slot matched nor whether an id holds an overlap. A single-digest check
+  therefore costs one extra SHA-256 call.
+- `ConsumerCredential.encoded_secret` returns the first held digest.
+- The registry still refuses a duplicate client id: an overlap is one
+  credential with two digests, never two credentials under one id.
+
+### Documentation
+
+- `SECURITY.md`: *Rotating a per-consumer credential with no refusal window*.
+
+---
+
 ## [3.2.3] - 2026-12-06
 
 Metadata and release-workflow release. No API or behaviour change.
