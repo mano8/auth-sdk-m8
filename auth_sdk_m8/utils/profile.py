@@ -14,6 +14,13 @@ never truncated into a different value, and it never fails the sign-in.
 
 The limits follow the issuer's columns (``full_name`` 100, ``avatar`` 255) and
 the clients' schemas (``avatar`` at most 255 characters, a parseable URL).
+
+The same rules apply to the ``full_name`` and ``avatar`` claims of every access
+token, on the issuer when it signs and on each consumer when it parses
+(:func:`normalize_token_name`, :func:`normalize_token_avatar`). There they
+**normalize and never reject**: a token signed by an older issuer with
+``avatar: ""`` parses with ``None``, so no consumer refuses a valid session
+over a cosmetic field.
 """
 
 import ipaddress
@@ -146,3 +153,36 @@ def normalize_profile_fields(
         email=normalized_email,
         avatar=normalize_avatar_url(avatar, allow_http=allow_http),
     )
+
+
+def normalize_token_name(name: object) -> Optional[str]:
+    """Return a token's ``full_name`` claim normalized; never raise.
+
+    The rule of :func:`normalize_profile_name`, for the ``before`` validators
+    of the token and user schemas.
+
+    Args:
+        name: The claim as decoded, of any type.
+
+    Returns:
+        The stripped, bounded name, or ``None``.
+    """
+    return normalize_profile_name(name)
+
+
+def normalize_token_avatar(avatar: object) -> Optional[str]:
+    """Return a token's ``avatar`` claim normalized; never raise.
+
+    The rule of :func:`normalize_avatar_url` with ``http`` accepted: the issuer
+    stores ``http`` and ``https`` avatars a user sets on their profile, and a
+    consumer must not drop one the issuer signed. ``""``, a relative URL,
+    ``data:``, ``javascript:`` and a URL over :data:`MAX_AVATAR_URL_LENGTH`
+    characters become ``None``.
+
+    Args:
+        avatar: The claim as decoded, of any type.
+
+    Returns:
+        The URL as given, or ``None``.
+    """
+    return normalize_avatar_url(avatar, allow_http=True)

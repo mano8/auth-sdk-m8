@@ -9,6 +9,8 @@ from auth_sdk_m8.utils import (
     normalize_avatar_url,
     normalize_profile_fields,
     normalize_profile_name,
+    normalize_token_avatar,
+    normalize_token_name,
 )
 
 _HTTPS = "https://lh3.googleusercontent.com/a/abc123=s96-c"
@@ -158,3 +160,20 @@ def test_fields_every_value_is_none_or_non_empty_string() -> None:
     fields = normalize_profile_fields("  ", "a@b.co", "  ")
     for value in fields:
         assert value is None or (isinstance(value, str) and value)
+
+
+# ── Token-side normalizers (C4) ─────────────────────────────────────────────
+
+
+def test_normalize_token_avatar_accepts_http_and_https() -> None:
+    assert normalize_token_avatar("http://h.example/a.png") == "http://h.example/a.png"
+    assert (
+        normalize_token_avatar("https://h.example/a.png") == "https://h.example/a.png"
+    )
+    assert normalize_token_avatar("") is None
+    assert normalize_token_avatar(None) is None
+
+
+def test_normalize_token_name_never_raises() -> None:
+    assert normalize_token_name(123) is None
+    assert normalize_token_name(" Bo ") == "Bo"

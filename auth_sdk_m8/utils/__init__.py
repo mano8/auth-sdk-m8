@@ -8,6 +8,8 @@ from auth_sdk_m8.utils.profile import (
     normalize_avatar_url,
     normalize_profile_fields,
     normalize_profile_name,
+    normalize_token_avatar,
+    normalize_token_name,
 )
 
 __all__ = [
@@ -18,4 +20,6 @@ __all__ = [
     "normalize_email",
     "normalize_profile_fields",
     "normalize_profile_name",
+    "normalize_token_avatar",
+    "normalize_token_name",
 ]

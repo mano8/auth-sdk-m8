@@ -1,8 +1,13 @@
 """Tests for auth_sdk_m8.schemas.base."""
 
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
 from auth_sdk_m8.schemas.base import (
+    PROVIDER_ID_PATTERN,
     AuthProviderType,
     Period,
+    ProviderId,
     ResponseError,
     ResponseErrorBase,
     ResponseMessage,
@@ -110,3 +115,31 @@ def test_response_error_base_with_response_error_objects() -> None:
     )
     assert len(r.errors) == 1
     assert r.errors[0].field_name == "x"
+
+
+# ── ProviderId (C4): an open, well-formed set ──────────────────────────────
+
+
+def _provider_adapter() -> TypeAdapter[str]:
+    return TypeAdapter(ProviderId)
+
+
+def test_provider_id_accepts_any_well_formed_id() -> None:
+    adapter = _provider_adapter()
+    for value in ("password", "google", "github", "microsoft", "a1", "x_y-z", "a" * 32):
+        assert adapter.validate_python(value) == value
+
+
+def test_provider_id_refuses_malformed_ids() -> None:
+    adapter = _provider_adapter()
+    for value in ("GitHub", "", "a", "1github", "-x", "git hub", "a" * 33, "goögle"):
+        with pytest.raises(ValidationError):
+            adapter.validate_python(value)
+
+
+def test_provider_id_takes_a_builtin_constant() -> None:
+    assert _provider_adapter().validate_python(AuthProviderType.GOOGLE) == "google"
+
+
+def test_provider_id_pattern_is_exported() -> None:
+    assert PROVIDER_ID_PATTERN == r"^[a-z][a-z0-9_-]{1,31}$"

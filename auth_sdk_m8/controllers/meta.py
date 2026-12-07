@@ -30,10 +30,15 @@ META_CACHE_CONTROL = "public, max-age=300"
 
 
 def _build_meta_router(meta: ServiceMeta, prefix: str) -> APIRouter:
-    """Build the ``{prefix}/meta`` router bound to *meta*."""
+    """Build the ``{prefix}/meta`` router bound to *meta*.
+
+    The response model is *meta*'s own class, so a service that serves a
+    :class:`ServiceMeta` subclass with extra public fields gets them in the
+    response and in its OpenAPI schema.
+    """
     router = APIRouter(prefix=prefix, tags=["meta"])
 
-    @router.get("/meta", response_model=ServiceMeta)
+    @router.get("/meta", response_model=type(meta))
     def get_meta(response: Response) -> ServiceMeta:
         """Return static service/version/contract metadata."""
         response.headers["Cache-Control"] = META_CACHE_CONTROL
