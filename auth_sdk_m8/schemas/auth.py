@@ -2,11 +2,12 @@
 
 from typing import Literal, Optional, Self
 
-from pydantic import BaseModel, EmailStr, SecretStr, model_validator
+from pydantic import BaseModel, EmailStr, SecretStr, field_validator, model_validator
 
 from auth_sdk_m8.authorization import validate_privilege_claims
 from auth_sdk_m8.schemas.base import RoleType
 from auth_sdk_m8.schemas.shared import ValidationConstants
+from auth_sdk_m8.utils.profile import normalize_token_avatar, normalize_token_name
 
 TokenType = Literal["access", "refresh"]
 TokenAlgorithm = Literal["HS256", "RS256", "ES256"]
@@ -54,7 +55,7 @@ class TokenSecret(BaseModel):
 
 
 class ExternalTokensData(BaseModel):
-    """Google OAuth token data stored alongside the internal session."""
+    """An OAuth provider's token data stored alongside the internal session."""
 
     expires: int
     access: SecretStr
@@ -74,6 +75,12 @@ class UserPayloadData(BaseModel):
     (see :mod:`auth_sdk_m8.authorization`). Because ``TokenAccessData`` and
     ``TokenUserData`` both inherit this model, token creation and token
     consumption reject the same inconsistent pair.
+
+    ``full_name`` and ``avatar`` are cosmetic: they are normalized by the SDK's
+    profile rules (:func:`~auth_sdk_m8.utils.profile.normalize_token_name`,
+    :func:`~auth_sdk_m8.utils.profile.normalize_token_avatar`) and never reject
+    a token, so a token signed by an older issuer with ``avatar: ""`` parses
+    with ``None``.
     """
 
     email: EmailStr
@@ -85,6 +92,18 @@ class UserPayloadData(BaseModel):
     role: RoleType = RoleType.USER
     # UUID as string; JWT payload must be JSON-serialisable
     tenant_id: Optional[str] = None
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def normalise_full_name(cls, v: object) -> Optional[str]:
+        """Normalize the display name; never reject."""
+        return normalize_token_name(v)
+
+    @field_validator("avatar", mode="before")
+    @classmethod
+    def normalise_avatar(cls, v: object) -> Optional[str]:
+        """Normalize the avatar URL; never reject."""
+        return normalize_token_avatar(v)
 
     @model_validator(mode="after")
     def validate_privilege_claim_consistency(self) -> Self:

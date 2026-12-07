@@ -187,7 +187,8 @@ def setup(enabled: bool, groups_str: str, api_prefix: str) -> None:
         )
         m.oauth_attempts_total = Counter(
             f"{pfx}auth_oauth_attempts_total",
-            "OAuth callback attempts (provider: google, result: success | failed)",
+            "OAuth callback attempts "
+            "(provider: a configured provider id, result: success | failed | refused_*)",
             ["provider", "result"],
             registry=REGISTRY,
         )

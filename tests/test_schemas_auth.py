@@ -206,3 +206,30 @@ def test_payload_superadmin_without_flag_is_rejected() -> None:
             role=RoleType.SUPERADMIN,
             is_superuser=False,
         )
+
+
+# ── C4: profile claims normalize and never reject ──────────────────────────
+
+
+@pytest.mark.parametrize(
+    "avatar",
+    ["", "/relative.png", "https://cdn.example.com/" + "a" * 232, "javascript:x"],
+)
+def test_user_payload_data_turns_a_bad_avatar_into_none(avatar: str) -> None:
+    assert UserPayloadData(email="a@b.com", avatar=avatar).avatar is None
+
+
+def test_token_user_data_signed_by_an_older_issuer_parses() -> None:
+    d = TokenUserData(
+        sub="u", jti="j", email="a@b.com", full_name="", avatar="", type="access"
+    )
+    assert d.full_name is None
+    assert d.avatar is None
+
+
+def test_user_payload_data_keeps_a_valid_avatar_and_strips_the_name() -> None:
+    d = UserPayloadData(
+        email="a@b.com", full_name="  Ada  ", avatar="https://cdn.example.com/a.png"
+    )
+    assert d.full_name == "Ada"
+    assert d.avatar == "https://cdn.example.com/a.png"

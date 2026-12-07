@@ -235,3 +235,63 @@ def test_session_revoked_event_old_consumer_ignores_v2_fields() -> None:
     legacy = _LegacySessionRevokedEvent.model_validate(v2_payload)
     assert legacy.user_id == "user-123"
     assert legacy.jti == "jti-abc"
+
+
+# ── C4: open provider ids and normalized profile fields ────────────────────
+
+
+def _session(provider: object) -> SessionModel:
+    now = datetime.now(timezone.utc)
+    return SessionModel(
+        id=uuid.uuid4(),
+        provider=provider,  # type: ignore[arg-type]
+        jwt_jti="j" * 16,
+        refresh_token_hash="r" * 64,
+        jwt_expires_at=now,
+        refresh_expires_at=now,
+    )
+
+
+def test_session_model_accepts_any_well_formed_provider_id() -> None:
+    assert _session("github").provider == "github"
+
+
+def test_session_model_google_still_equals_the_constant() -> None:
+    assert _session("google").provider == AuthProviderType.GOOGLE
+    assert _session(AuthProviderType.GOOGLE).provider == "google"
+
+
+@pytest.mark.parametrize("provider", ["GitHub", "", "a" * 33])
+def test_session_model_refuses_a_malformed_provider_id(provider: str) -> None:
+    with pytest.raises(ValidationError):
+        _session(provider)
+
+
+_LONG_URL = "https://cdn.example.com/" + "a" * 232  # 256 characters
+
+
+@pytest.mark.parametrize(
+    "avatar",
+    ["", "   ", "/relative/avatar.png", _LONG_URL, "data:image/png;base64,AA", 42],
+)
+def test_user_model_turns_a_bad_avatar_into_none(avatar: object) -> None:
+    assert len(_LONG_URL) == 256
+    user = UserModel(id=uuid.uuid4(), email="a@b.com", avatar=avatar)  # type: ignore[arg-type]
+    assert user.avatar is None
+
+
+@pytest.mark.parametrize(
+    "avatar", ["https://cdn.example.com/a.png", "http://cdn.example.com/a.png"]
+)
+def test_user_model_keeps_an_http_or_https_avatar(avatar: str) -> None:
+    assert UserModel(id=uuid.uuid4(), email="a@b.com", avatar=avatar).avatar == avatar
+
+
+def test_user_model_normalizes_full_name() -> None:
+    assert UserModel(id=uuid.uuid4(), email="a@b.com", full_name="  ").full_name is None
+    assert (
+        UserModel(id=uuid.uuid4(), email="a@b.com", full_name=" Ada ").full_name
+        == "Ada"
+    )
+    long_name = UserModel(id=uuid.uuid4(), email="a@b.com", full_name="n" * 150)
+    assert long_name.full_name == "n" * 100

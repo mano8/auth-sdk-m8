@@ -9,6 +9,48 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ---
 
+## [3.4.0] - 2026-12-08
+
+Minor release: OAuth provider ids are an open set, and the profile fields of
+an OAuth sign-in and of a token follow one provider-neutral rule (S1FA, C4).
+Additive for every caller that compares a provider against the
+`AuthProviderType` constants.
+
+### Added
+
+- `auth_sdk_m8.utils.profile`: `normalize_profile_fields(name, email, avatar,
+  *, allow_http=False)` returning `ProfileFields`, the one producer of an OAuth
+  sign-in's user fields for every provider. `name` is stripped, empty becomes
+  `None`, and it is cut at `MAX_FULL_NAME_LENGTH` (100). `avatar` is kept
+  unchanged only when it is an absolute `https` URL (`http` with
+  `allow_http`) with a valid host and at most `MAX_AVATAR_URL_LENGTH` (255)
+  characters; anything else becomes `None` and a URL is never truncated.
+  `email` is normalized and required (`ValueError` when missing).
+  `normalize_profile_name`, `normalize_avatar_url`, `normalize_token_name`
+  and `normalize_token_avatar` are exported on their own.
+- `ProviderId` and `PROVIDER_ID_PATTERN` (`^[a-z][a-z0-9_-]{1,31}$`) in
+  `auth_sdk_m8.schemas.base`.
+
+### Changed
+
+- `SessionModel.provider` is a `ProviderId`: a session of any well-formed
+  provider id parses. `AuthProviderType` keeps `PASSWORD` and `GOOGLE` as
+  constants; being a `str` enum, `AuthProviderType.GOOGLE == "google"` still
+  holds.
+- `UserPayloadData` (and so `TokenAccessData`, `TokenUserData`,
+  `TokenPayload`) and `UserModel` normalize `full_name` and `avatar` in a
+  `before` validator that never rejects. `""`, a relative URL, `data:`,
+  `javascript:` and a URL over 255 characters become `None`; `http` and
+  `https` avatars are kept, since the issuer stores both on profiles. A token
+  signed by an older issuer with `avatar: ""` now yields `avatar=None`.
+- `mount_service_meta`: `/meta` serves the class of the meta it is given, so a
+  service can publish a `ServiceMeta` subclass with extra public fields
+  (`fa-auth-m8` adds `oauth_providers`).
+- `auth_oauth_attempts_total`: the `provider` label is a configured provider
+  id, no longer only `google`.
+
+---
+
 ## [3.3.0] - 2026-12-06
 
 Minor release: per-consumer credentials can be rotated with no refusal window.

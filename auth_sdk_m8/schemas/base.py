@@ -1,13 +1,30 @@
 """Shared enums and response schemas for m8 microservices."""
 
 from enum import Enum
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+#: A provider id: a lower-case letter, then 1-31 lower-case letters, digits,
+#: ``_`` or ``-`` (2-32 characters in all), e.g. ``password``, ``google``,
+#: ``github``, ``microsoft``.
+PROVIDER_ID_PATTERN = r"^[a-z][a-z0-9_-]{1,31}$"
+
+#: An authentication provider id. The set is **open**: the issuer decides which
+#: providers it has configured, and a consumer accepts any well-formed id, so a
+#: new provider needs no SDK release. Compare against the
+#: :class:`AuthProviderType` constants for the built-in ones.
+ProviderId = Annotated[str, StringConstraints(pattern=PROVIDER_ID_PATTERN)]
 
 
 class AuthProviderType(str, Enum):
-    """Authentication providers supported by auth_user_service."""
+    """The built-in authentication provider ids, as constants.
+
+    Provider ids are an open set (:data:`ProviderId`): a field typed
+    ``ProviderId`` accepts any well-formed id, not only these members. Being a
+    ``str`` enum, ``AuthProviderType.GOOGLE == "google"`` holds, so code that
+    compares a provider against these constants is unaffected.
+    """
 
     PASSWORD = "password"  # nosec B105  # noqa: S105
     GOOGLE = "google"

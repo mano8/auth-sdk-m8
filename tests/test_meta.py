@@ -118,3 +118,20 @@ def test_root_ping_published_in_schema_without_prefix() -> None:
     schema = _client().get("/openapi.json").json()
     ping_paths = [p for p in schema["paths"] if p.endswith("/ping")]
     assert ping_paths == ["/ping"]
+
+
+class _ExtendedMeta(ServiceMeta):
+    """A service's ``ServiceMeta`` subclass with an extra public field."""
+
+    oauth_providers: list[str]
+
+
+def test_meta_route_serves_a_subclass_with_its_extra_fields() -> None:
+    meta = _ExtendedMeta(**_make_meta().model_dump(), oauth_providers=["google"])
+    app = FastAPI()
+    mount_service_meta(app, meta)
+    resp = TestClient(app).get("/meta")
+    assert resp.status_code == 200
+    assert resp.json()["oauth_providers"] == ["google"]
+    schema = app.openapi()["components"]["schemas"]
+    assert "oauth_providers" in schema["_ExtendedMeta"]["properties"]
