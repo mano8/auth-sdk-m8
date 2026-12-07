@@ -25,7 +25,7 @@ over a cosmetic field.
 
 import ipaddress
 import re
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, TypeGuard
 from urllib.parse import urlsplit
 
 from auth_sdk_m8.utils.email import normalize_email
@@ -81,6 +81,30 @@ def _has_valid_host(hostname: Optional[str]) -> bool:
     return True
 
 
+def _is_bounded_url_text(value: object) -> TypeGuard[str]:
+    """Return whether *value* can be an avatar URL's text.
+
+    A non-empty string of at most :data:`MAX_AVATAR_URL_LENGTH` characters
+    with no whitespace or control character.
+    """
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_AVATAR_URL_LENGTH:
+        return False
+    return all(c.isprintable() and not c.isspace() for c in value)
+
+
+def _scheme_and_host(url: str) -> Optional[tuple[str, Optional[str]]]:
+    """Return *url*'s scheme and hostname, or ``None`` when it does not parse.
+
+    An invalid port or a malformed IPv6 literal does not parse.
+    """
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - raises ValueError on an invalid port
+    except ValueError:
+        return None
+    return parts.scheme, parts.hostname
+
+
 def normalize_avatar_url(avatar: object, *, allow_http: bool = False) -> Optional[str]:
     """Return an avatar URL the clients accept, or ``None``.
 
@@ -97,19 +121,14 @@ def normalize_avatar_url(avatar: object, *, allow_http: bool = False) -> Optiona
     Returns:
         The URL as given, or ``None``.
     """
-    if not isinstance(avatar, str) or not avatar:
+    if not _is_bounded_url_text(avatar):
         return None
-    if len(avatar) > MAX_AVATAR_URL_LENGTH:
+    parsed = _scheme_and_host(avatar)
+    if parsed is None:
         return None
-    if any(c.isspace() or not c.isprintable() for c in avatar):
-        return None
+    scheme, hostname = parsed
     schemes = ("https", "http") if allow_http else ("https",)
-    try:
-        parts = urlsplit(avatar)
-        parts.port  # noqa: B018 - raises ValueError on an invalid port
-    except ValueError:
-        return None
-    if parts.scheme not in schemes or not _has_valid_host(parts.hostname):
+    if scheme not in schemes or not _has_valid_host(hostname):
         return None
     return avatar
 
