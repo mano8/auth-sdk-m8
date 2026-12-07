@@ -1,0 +1,148 @@
+"""Provider-neutral rules for the profile fields an OAuth sign-in hands out.
+
+Every OAuth provider reports a display name, an email and sometimes a picture
+URL, each in its own shape: Google's ``picture`` may be absent, GitHub's
+``name`` may be ``null``, Microsoft and Apple give no picture URL at all. The
+issuer copies these fields into the payload a client exchanges for its
+session, and into every access token a consumer parses.
+
+The contract every provider adapter meets is that **each user field is a value
+the client schema accepts, or ``None``**. An empty string is never sent: a
+client that validates ``avatar`` as a URL refuses ``""`` and drops the whole
+sign-in. A cosmetic field that does not meet its rule becomes ``None``; it is
+never truncated into a different value, and it never fails the sign-in.
+
+The limits follow the issuer's columns (``full_name`` 100, ``avatar`` 255) and
+the clients' schemas (``avatar`` at most 255 characters, a parseable URL).
+"""
+
+import ipaddress
+import re
+from typing import NamedTuple, Optional
+from urllib.parse import urlsplit
+
+from auth_sdk_m8.utils.email import normalize_email
+
+#: Longest display name kept; a longer one is cut (a cut name is still a name).
+MAX_FULL_NAME_LENGTH = 100
+#: Longest avatar URL kept; a longer one becomes ``None`` (a cut URL is not).
+MAX_AVATAR_URL_LENGTH = 255
+
+# A DNS host name as ``urlsplit`` reports it (already lower-cased): ASCII
+# letters, digits, dots and hyphens, starting and ending with a letter or digit.
+_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
+
+
+class ProfileFields(NamedTuple):
+    """The normalized user fields of an OAuth sign-in."""
+
+    name: Optional[str]
+    email: str
+    avatar: Optional[str]
+
+
+def normalize_profile_name(name: object) -> Optional[str]:
+    """Return a display name the clients accept, or ``None``.
+
+    Strips surrounding whitespace; an empty or non-string value becomes
+    ``None``; a name longer than :data:`MAX_FULL_NAME_LENGTH` is cut to it.
+
+    Args:
+        name: The provider's display name, if any.
+
+    Returns:
+        The stripped, bounded name, or ``None``.
+    """
+    if not isinstance(name, str):
+        return None
+    stripped = name.strip()
+    if not stripped:
+        return None
+    return stripped[:MAX_FULL_NAME_LENGTH].rstrip()
+
+
+def _has_valid_host(hostname: Optional[str]) -> bool:
+    """Return whether *hostname* is a DNS name or a bracketed IP literal."""
+    if not hostname:
+        return False
+    if _HOSTNAME_RE.fullmatch(hostname):
+        return True
+    try:
+        ipaddress.IPv6Address(hostname)
+    except ValueError:
+        return False
+    return True
+
+
+def normalize_avatar_url(avatar: object, *, allow_http: bool = False) -> Optional[str]:
+    """Return an avatar URL the clients accept, or ``None``.
+
+    Only an absolute ``https`` URL (``http`` too when *allow_http*) with a
+    valid host, no whitespace or control character, and at most
+    :data:`MAX_AVATAR_URL_LENGTH` characters is kept, unchanged. Anything else
+    (``""``, a relative URL, ``data:`` or ``javascript:``, an over-long URL)
+    becomes ``None``. A URL is never truncated: a cut URL is a different one.
+
+    Args:
+        avatar: The provider's picture URL, if any.
+        allow_http: Also accept ``http``; for a local development issuer only.
+
+    Returns:
+        The URL as given, or ``None``.
+    """
+    if not isinstance(avatar, str) or not avatar:
+        return None
+    if len(avatar) > MAX_AVATAR_URL_LENGTH:
+        return None
+    if any(c.isspace() or not c.isprintable() for c in avatar):
+        return None
+    schemes = ("https", "http") if allow_http else ("https",)
+    try:
+        parts = urlsplit(avatar)
+        parts.port  # noqa: B018 - raises ValueError on an invalid port
+    except ValueError:
+        return None
+    if parts.scheme not in schemes or not _has_valid_host(parts.hostname):
+        return None
+    return avatar
+
+
+def normalize_profile_fields(
+    name: object,
+    email: Optional[str],
+    avatar: object,
+    *,
+    allow_http: bool = False,
+) -> ProfileFields:
+    """Return the user fields of an OAuth sign-in, each acceptable or ``None``.
+
+    The one producer of the ``user`` object an issuer hands to a client after
+    an OAuth sign-in, for every provider:
+
+    - ``name``: see :func:`normalize_profile_name`;
+    - ``avatar``: see :func:`normalize_avatar_url`;
+    - ``email``: normalized (:func:`~auth_sdk_m8.utils.email.normalize_email`)
+      and required. A provider that returns no email never reaches this point
+      (the sign-in is refused before any account work), so a missing one is a
+      server error here, never a payload a client rejects.
+
+    Args:
+        name: The display name, if any.
+        email: The account's email address.
+        avatar: The picture URL, if any.
+        allow_http: Accept ``http`` avatars; for a local development issuer.
+
+    Returns:
+        The normalized :class:`ProfileFields`.
+
+    Raises:
+        ValueError: *email* is missing or empty.
+    """
+    normalized_email = normalize_email(email) if isinstance(email, str) else ""
+    if not normalized_email:
+        raise ValueError("an OAuth sign-in needs an email address")
+    return ProfileFields(
+        name=normalize_profile_name(name),
+        email=normalized_email,
+        avatar=normalize_avatar_url(avatar, allow_http=allow_http),
+    )
