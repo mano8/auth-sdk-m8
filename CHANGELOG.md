@@ -11,6 +11,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [3.4.1] - 2026-12-15
+
+Patch release: settings errors no longer print configuration values. No API,
+schema or settings-key change; consumers pick it up by moving their floor to
+`3.4.1` (`fastapi-m8` `4.8.1`, `fa-auth-m8` `2.5.1`).
+
 ### Security
 
 - **Settings errors no longer print configuration values.** A
