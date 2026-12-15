@@ -9,6 +9,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ---
 
+## [Unreleased]
+
+### Security
+
+- **Settings errors no longer print configuration values.** A
+  `CommonSettings` validation error used pydantic's default text, which
+  appends `input_value=`. For a model-level check (the refresh-algorithm,
+  Redis, strict-binding and production checks) that is the whole input dict,
+  shortened, so a boot error could show values read from kwargs, the
+  environment, `.env`, a `*_FILE` mount or Vault. For a field error it is the
+  rejected value itself. `CommonSettings.model_config` now sets
+  `hide_input_in_errors=True`. Errors still name the field and the rule.
+  Pydantic merges the setting into every subclass, including one that
+  declares its own `model_config` (`fastapi-m8`'s `ConsumerServiceSettings`
+  and each service's `Settings`), and nested models such as `fa-auth-m8`'s
+  `ConsumerCredentialConfig` are covered. Services get it when they pin the
+  release that carries it. `media-worker-m8`, which has no SDK dependency,
+  has the same fix in `1.0.7` (mano8/media-worker-m8#34).
+
 ## [3.4.0] - 2026-12-08
 
 Minor release: OAuth provider ids are an open set, and the profile fields of

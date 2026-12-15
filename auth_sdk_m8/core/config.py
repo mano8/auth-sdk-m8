@@ -35,7 +35,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from auth_sdk_m8.core.config_health import check_config_health as check_config_health
 from auth_sdk_m8.schemas.shared import ValidationConstants
@@ -217,6 +217,13 @@ class CommonSettings(BaseSettings):
 
     Subclass this in each service and add service-specific fields.
     """
+
+    # Validation errors name the field and the rule but never repeat the
+    # input. Pydantic's default ``input_value=`` prints the rejected value, and
+    # for a model-level check the whole input dict, which holds every secret
+    # read from kwargs, env, .env, *_FILE or Vault. A subclass that declares its
+    # own ``model_config`` keeps this: pydantic merges configs on inheritance.
+    model_config = SettingsConfigDict(hide_input_in_errors=True)
 
     ENV_FILE_DIR: ClassVar[Path] = Path(__file__).resolve().parent
 
