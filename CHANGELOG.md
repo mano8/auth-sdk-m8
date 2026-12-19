@@ -11,6 +11,36 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Added
+
+- **Issuer compatibility verdict and `/meta` client** (`auth_sdk_m8.issuer`,
+  new `issuer` extra: `httpx`, `packaging`; the hard dependencies stay
+  pydantic-only). Generic building blocks for a consumer that refuses to
+  start against an issuer it does not support. The SDK holds no service name
+  or version: the caller passes the expected service and its floors.
+  - `evaluate_issuer_compatibility(meta, *, expected_service,
+    minimum_supported, recommended_minimum, error)` returns an
+    `IssuerCompatibility` (`status` `compatible` / `incompatible` /
+    `unknown`, a structured `code`, a bounded `reason`, the observed
+    version, the expected specifier, `below_recommended`). It checks
+    identity (`service` and `contract.name`) before the version. Versions
+    are PEP 440; pre-release and local-label versions are judged in PEP 440
+    order; an invalid version is `issuer-meta-version-missing`, never an
+    exception. Issuer-supplied strings are capped and `repr`-escaped.
+  - `derive_issuer_meta_url(jwks_uri)`: `{prefix}/.well-known/jwks.json` to
+    `{prefix}/meta`, with no separate setting.
+  - `parse_issuer_meta(status_code, body)` (pure) and
+    `fetch_issuer_meta(url, *, client, timeout)`: one GET with the caller's
+    `httpx.AsyncClient`, no redirects, a 64 KiB cap, no credentials, no
+    retry. A timeout, transport error or 502/503/504 is a retryable
+    `issuer-unreachable`; anything else that is not a `/meta` document is
+    `issuer-meta-invalid`.
+- **`ServiceContract.issuer_minimum_supported` and
+  `issuer_recommended_minimum`**: optional, length-bounded strings a
+  consumer uses to publish the issuer versions it requires. When unset they
+  are omitted from the serialized `/meta`, so existing services serve the
+  same document. A reader treats their absence as unknown.
+
 ### Security
 
 - **PyJWT floor raised to `2.15.0`.** The `security` and `all` extras

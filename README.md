@@ -59,6 +59,7 @@ Install only what your service needs:
 | `[fastapi]` | `fastapi` | cookie helpers, `BaseController` |
 | `[config]` | `pydantic-settings` | `CommonSettings` base class |
 | `[events]` | `httpx` | fa-auth SSE event-stream client |
+| `[issuer]` | `httpx`, `packaging` | issuer `/meta` client and compatibility verdict |
 | `[redis]` | `redis` | JTI blacklist (`AccessTokenBlacklist`) |
 | `[db]` | `sqlmodel`, `sqlalchemy` | `TimestampMixin`, DB error parsing |
 | `[mysql]` | `pymysql` | MySQL driver |
@@ -459,6 +460,69 @@ extra; only `mount_service_meta` needs FastAPI.
 > Consumers built on `fastapi-m8` get both routes wired automatically inside `create_app` (sourced
 > from `ConsumerServiceSettings`); the issuer `fa-auth-m8` calls `mount_service_meta` directly since
 > it does not use the consumer app factory.
+
+`ServiceContract` also has two optional fields, `issuer_minimum_supported` (a PEP 440 specifier
+set) and `issuer_recommended_minimum` (one version). A consumer that checks its token issuer at
+startup publishes there the issuer versions it requires. When unset they are left out of the
+document, so the issuer and older consumers serve the same `/meta` as before. A reader must treat
+their absence as *unknown*, never as *compatible*.
+
+---
+
+## Issuer compatibility (`[issuer]`)
+
+Generic building blocks for a consumer that refuses to start against an issuer it does not
+support. The SDK holds no service name and no version: the caller declares which issuer it expects
+and the floors it needs. Nothing here runs on import, and nothing calls the network unless the
+caller does.
+
+```python
+import httpx
+from auth_sdk_m8.issuer import (
+    IssuerFetchError,
+    derive_issuer_meta_url,
+    evaluate_issuer_compatibility,
+    fetch_issuer_meta,
+)
+
+# {prefix}/.well-known/jwks.json -> {prefix}/meta
+meta_url = derive_issuer_meta_url(settings.JWKS_URI)
+async with httpx.AsyncClient() as client:
+    # One attempt; the retry policy is the caller's.
+    result = await fetch_issuer_meta(meta_url, client=client, timeout=5.0)
+
+verdict = evaluate_issuer_compatibility(
+    result if not isinstance(result, IssuerFetchError) else None,
+    error=result if isinstance(result, IssuerFetchError) else None,
+    expected_service="my-issuer",  # both service and contract.name must equal it
+    minimum_supported=">=1.2.0,<2.0.0",  # PEP 440 specifier set
+    recommended_minimum="1.3.0",  # or None
+)
+if not verdict.compatible:
+    raise RuntimeError(f"{verdict.code}: {verdict.reason}")
+```
+
+- **`derive_issuer_meta_url`** has no separate setting: it keeps the `JWKS_URI`'s scheme, host and
+  prefix, so the same `http`/`https` policy applies. It refuses a URI without the
+  `/.well-known/jwks.json` suffix, or with a query, a fragment or credentials.
+- **`fetch_issuer_meta`** makes one GET with the caller's client: it never follows a redirect,
+  reads at most 64 KiB, sends `Accept-Encoding: identity` and `Cache-Control: no-cache`, and sends
+  no credentials (client auth, `Authorization`, `Cookie` and `Proxy-Authorization` are dropped).
+  It never retries; a timeout, transport error or 502/503/504 returns a retryable
+  `issuer-unreachable`, and the retry policy is the caller's.
+- **`evaluate_issuer_compatibility`** checks identity before version, so a sibling service at a
+  passing version is still refused. Pre-release and local-label versions are judged in PEP 440
+  order. Strings read from the issuer are length-capped and `repr`-escaped before they appear in a
+  reason.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| *(none)* | `compatible` | identity matches and the version satisfies `minimum_supported`; `below_recommended` flags one older than `recommended_minimum` |
+| `issuer-unreachable` | `unknown` | timeout, transport error, 502/503/504 (retryable) |
+| `issuer-meta-invalid` | `unknown` | any other status (3xx included), oversized body, not a `/meta` document |
+| `issuer-meta-version-missing` | `unknown` | no `version`, or not a PEP 440 version |
+| `issuer-identity-mismatch` | `incompatible` | `service` or `contract.name` is not the expected service |
+| `issuer-version-unsupported` | `incompatible` | the version is outside `minimum_supported` |
 
 ---
 
@@ -1117,6 +1181,9 @@ auth_sdk_m8/
 │   ├── meta.py          # ServiceMeta, ServiceContract (pure Pydantic, no FastAPI)
 │   ├── user.py          # UserModel, SessionModel
 │   └── user_events.py   # UserDeletedEvent, SessionRevokedEvent
+├── issuer/              # issuer /meta client + compatibility verdict (pip install "auth-sdk-m8[issuer]")
+│   ├── compatibility.py # evaluate_issuer_compatibility, IssuerCompatibility, verdict codes
+│   └── meta_client.py   # derive_issuer_meta_url, parse_issuer_meta, fetch_issuer_meta
 ├── events/              # fa-auth SSE bridge client (pip install "auth-sdk-m8[events]")
 │   ├── stream_client.py # AuthEventStreamClient, AuthStreamEvent, derive_stream_url
 │   └── _signing.py      # canonical-JSON HMAC-SHA256 sign/verify for stream events

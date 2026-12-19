@@ -39,6 +39,8 @@ idna==3.20
     #   anyio
     #   email-validator
     #   httpx
+packaging==26.4
+    # via auth-sdk-m8 (pyproject.toml)
 prometheus-client==0.26.0
     # via auth-sdk-m8 (pyproject.toml)
 psycopg2-binary==2.9.13

@@ -96,8 +96,9 @@ outcome==1.3.0.post0
     # via trio
 packageurl-python==0.17.6
     # via cyclonedx-python-lib
-packaging==26.2
+packaging==26.4
     # via
+    #   auth-sdk-m8 (pyproject.toml)
     #   build
     #   hatchling
     #   pip-audit
