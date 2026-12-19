@@ -228,6 +228,18 @@ def _check_token_boundary_config(
 _internal_url_fields: tuple[str, ...] = ("JWKS_URI", "INTROSPECTION_URL")
 
 
+def internal_http_allowed(settings: object, environment: str) -> bool:
+    """Whether plain ``http://`` is allowed for inter-service calls.
+
+    True outside ``staging``/``production``, or with the break-glass
+    ``ALLOW_INTERNAL_HTTP=true`` on *settings*. ``_check_internal_url_config``
+    and ``build_access_validator`` share this one rule.
+    """
+    if environment not in {"staging", "production"}:
+        return True
+    return bool(getattr(settings, "ALLOW_INTERNAL_HTTP", False))
+
+
 def _check_internal_url_config(
     settings: _SettingsProto,
     environment: str,
@@ -242,9 +254,7 @@ def _check_internal_url_config(
     - staging/production + http:// + strict → fatal.
     - https:// or field not set → always passes.
     """
-    if environment not in {"staging", "production"}:
-        return [], []
-    if getattr(settings, "ALLOW_INTERNAL_HTTP", False):
+    if internal_http_allowed(settings, environment):
         return [], []
     fatal: list[str] = []
     warnings: list[str] = []
