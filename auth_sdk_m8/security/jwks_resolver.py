@@ -4,8 +4,10 @@ import json
 import logging
 import threading
 import time
+import urllib.error
 import urllib.request
-from typing import Optional
+from email.message import Message
+from typing import IO, Optional
 from urllib.parse import urlparse
 
 from pydantic import SecretStr
@@ -23,6 +25,39 @@ _MIN_REFRESH_INTERVAL: float = 10.0
 # with many keys; this cap bounds memory use so a compromised, misconfigured, or
 # oversized endpoint cannot exhaust memory via an unbounded read.
 _MAX_JWKS_BYTES: int = 1024 * 1024  # 1 MiB
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse every HTTP redirect instead of following it.
+
+    ``urllib.request.urlopen`` follows redirects across schemes, so an
+    ``https://`` JWKS URI answering ``302 Location: http://…`` would be fetched
+    in clear text, where the key set can be swapped in transit.  A JWKS
+    endpoint has no reason to redirect: the configured URI must serve the keys
+    itself.  The ``Location`` value is not echoed into the error, so a hostile
+    endpoint cannot inject text into the logs.
+    """
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> Optional[urllib.request.Request]:
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"JWKS endpoint answered with a {code} redirect; redirects are refused",
+            headers,
+            fp,
+        )
+
+
+# One opener for every resolver: the default handlers, with redirects refused.
+_OPENER: urllib.request.OpenerDirector = urllib.request.build_opener(_RefuseRedirects)
 
 
 class JwksKeyResolver:
@@ -43,6 +78,8 @@ class JwksKeyResolver:
     * **Stale-cache fallback** — if a fetch fails but cached keys exist, the
       stale cache is served and a warning is logged.  Requests only fail when
       there is no cache at all.
+    * **No redirects** — a redirect is refused, never followed, so an
+      ``https://`` URI can never be downgraded to ``http://`` mid-fetch.
     * **Signature-failure escalation** — ``refresh`` re-fetches for a ``kid``
       that is already cached, covering the case where the key changed but the
       ``kid`` did not.  It shares the throttle above, so this path cannot be
@@ -53,6 +90,14 @@ class JwksKeyResolver:
             (e.g. ``https://auth.example.com/user/.well-known/jwks.json``).
         algorithm: JWT algorithm expected for every key in this set.
         cache_ttl: Seconds before the cache is considered stale.
+        allow_insecure: Accept a plain ``http://`` URI.  Off by default, so the
+            resolver is safe on its own; ``build_access_validator`` turns it on
+            only where ``config_health`` allows internal HTTP (``local`` /
+            ``development``, or ``ALLOW_INTERNAL_HTTP=true``).
+
+    Raises:
+        ValueError: The URI is not ``http``/``https``, or is ``http`` without
+            ``allow_insecure=True``.
     """
 
     def __init__(
@@ -60,11 +105,18 @@ class JwksKeyResolver:
         jwks_uri: str,
         algorithm: str = "RS256",
         cache_ttl: int = 300,
+        *,
+        allow_insecure: bool = False,
     ) -> None:
         parsed = urlparse(jwks_uri)
         if parsed.scheme not in {"http", "https"}:
             raise ValueError(
                 f"JWKS URI must use http or https scheme, got: {jwks_uri!r}"
+            )
+        if parsed.scheme == "http" and not allow_insecure:
+            raise ValueError(
+                f"JWKS URI uses plain http, got: {jwks_uri!r}. Use https, or pass "
+                "allow_insecure=True for a trusted internal network."
             )
         self._jwks_uri = jwks_uri
         self._algorithm = algorithm
@@ -192,9 +244,9 @@ class JwksKeyResolver:
         The read is capped at ``_MAX_JWKS_BYTES`` so a compromised or oversized
         endpoint cannot exhaust memory.  We read one byte past the cap and reject
         the response if it is reached, rather than silently truncating into a
-        malformed JSON parse.
+        malformed JSON parse.  Redirects are refused (``_RefuseRedirects``).
         """
-        with urllib.request.urlopen(self._jwks_uri, timeout=5) as resp:  # noqa: S310  # nosec B310 - scheme validated in __init__
+        with _OPENER.open(self._jwks_uri, timeout=5) as resp:  # noqa: S310  # nosec B310 - scheme validated in __init__, redirects refused
             raw = resp.read(_MAX_JWKS_BYTES + 1)
         if len(raw) > _MAX_JWKS_BYTES:
             raise ValueError(

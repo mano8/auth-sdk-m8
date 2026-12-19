@@ -22,7 +22,10 @@ def build_access_validator(
 
     When ``JWKS_URI`` is set and the algorithm is asymmetric, a
     ``JwksKeyResolver`` is used instead of a static public key — enabling
-    zero-downtime key rotation without redeploying consumer services.
+    zero-downtime key rotation without redeploying consumer services.  A
+    plain ``http://`` ``JWKS_URI`` is accepted only where
+    ``internal_http_allowed`` says so (``local``/``development``, or
+    ``ALLOW_INTERNAL_HTTP=true``); otherwise the resolver raises ``ValueError``.
 
     The ``AUTH_SERVICE_ROLE`` field (``"issuer"`` or ``"consumer"``) is not
     read here; it drives startup enforcement in ``check_config_health()``.
@@ -61,14 +64,20 @@ def build_access_validator(
 
     jwks_uri: Optional[str] = getattr(settings, "JWKS_URI", None) or None
     if jwks_uri and algo in ASYMMETRIC_ALGORITHMS:
+        from auth_sdk_m8.core.config_health import internal_http_allowed
         from auth_sdk_m8.security.jwks_resolver import JwksKeyResolver
 
         cache_ttl: int = getattr(settings, "JWKS_CACHE_TTL_SECONDS", 300)
+        resolver = JwksKeyResolver(
+            jwks_uri,
+            algorithm=algo,
+            cache_ttl=cache_ttl,
+            allow_insecure=internal_http_allowed(
+                settings, getattr(settings, "ENVIRONMENT", "local")
+            ),
+        )
         return TokenValidator(
-            secrets=None,
-            config=config,
-            key_resolver=JwksKeyResolver(jwks_uri, algorithm=algo, cache_ttl=cache_ttl),
-            hooks=hooks,
+            secrets=None, config=config, key_resolver=resolver, hooks=hooks
         )
 
     if algo in ASYMMETRIC_ALGORITHMS:

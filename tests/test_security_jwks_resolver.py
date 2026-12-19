@@ -123,8 +123,12 @@ def _make_jwks_response(
     return json.dumps({"keys": keys}).encode()
 
 
+#: The resolver's fetch seam: its no-redirect opener.
+_FETCH = "auth_sdk_m8.security.jwks_resolver._OPENER.open"
+
+
 def _jwks_endpoint(*bodies: bytes) -> MagicMock:
-    """Patchable ``urlopen`` serving *bodies* in order, repeating the last one.
+    """Patchable fetch serving *bodies* in order, repeating the last one.
 
     Rotation is a property of successive fetches, so these tests need an
     endpoint whose answer changes between them.
@@ -146,13 +150,13 @@ def _jwks_endpoint(*bodies: bytes) -> MagicMock:
 
 
 def test_fetch_jwks_returns_key_list():
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(["kid-a"])
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         keys = resolver._fetch_jwks()
 
     assert len(keys) == 1
@@ -162,7 +166,7 @@ def test_fetch_jwks_returns_key_list():
 def test_fetch_jwks_rejects_oversized_response():
     from auth_sdk_m8.security.jwks_resolver import _MAX_JWKS_BYTES
 
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     oversized = b"x" * (_MAX_JWKS_BYTES + 1)
 
     mock_resp = MagicMock()
@@ -173,7 +177,7 @@ def test_fetch_jwks_rejects_oversized_response():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         with pytest.raises(ValueError, match="byte cap"):
             resolver._fetch_jwks()
 
@@ -181,7 +185,7 @@ def test_fetch_jwks_rejects_oversized_response():
 def test_fetch_jwks_accepts_response_at_cap_boundary():
     from auth_sdk_m8.security.jwks_resolver import _MAX_JWKS_BYTES
 
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     body = _make_jwks_response(["kid-a"])
     assert len(body) <= _MAX_JWKS_BYTES
 
@@ -190,7 +194,7 @@ def test_fetch_jwks_accepts_response_at_cap_boundary():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         keys = resolver._fetch_jwks()
 
     assert keys[0]["kid"] == "kid-a"
@@ -200,13 +204,13 @@ def test_fetch_jwks_accepts_response_at_cap_boundary():
 
 
 def test_resolve_returns_token_secret_on_cache_hit():
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(["test-kid-1"])
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         secret = resolver.resolve("test-kid-1")
 
     assert isinstance(secret, TokenSecret)
@@ -215,13 +219,13 @@ def test_resolve_returns_token_secret_on_cache_hit():
 
 
 def test_resolve_cache_is_reused_without_refetch():
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=60)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=60)
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(["kid-x"])
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+    with patch(_FETCH, return_value=mock_resp) as mock_open:
         resolver.resolve("kid-x")
         resolver.resolve("kid-x")
 
@@ -232,13 +236,13 @@ def test_resolve_cache_is_reused_without_refetch():
 
 
 def test_resolve_refreshes_on_unknown_kid():
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=60)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=60)
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(["kid-1"])
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+    with patch(_FETCH, return_value=mock_resp) as mock_open:
         resolver.resolve("kid-1")  # populates cache
         mock_resp.read.return_value = _make_jwks_response(["kid-1", "kid-2"])
         resolver._last_refresh_attempt = 0  # bypass throttle gate
@@ -248,13 +252,13 @@ def test_resolve_refreshes_on_unknown_kid():
 
 
 def test_resolve_raises_lookup_error_for_unknown_kid_after_refresh():
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(["existing-kid"])
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         with pytest.raises(LookupError, match="no-such-kid"):
             resolver.resolve("no-such-kid")
 
@@ -263,13 +267,13 @@ def test_resolve_raises_lookup_error_for_unknown_kid_after_refresh():
 
 
 def test_resolve_refetches_after_ttl_expiry():
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=1)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=1)
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(["kid-a"])
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+    with patch(_FETCH, return_value=mock_resp) as mock_open:
         resolver.resolve("kid-a")
         # Force expiry and reset throttle so the second call fetches
         resolver._cache_expires_at = time.monotonic() - 1
@@ -290,7 +294,7 @@ def test_multi_key_jwks_populates_one_cache_entry_per_kid():
     resolver that only kept the first entry would silently drop coverage for
     whichever key `_jwk_to_pem` did not see first.
     """
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(
         ["kid-current", "kid-old"], _RSA_PUBLIC_PEM
@@ -298,7 +302,7 @@ def test_multi_key_jwks_populates_one_cache_entry_per_kid():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         resolver._guarded_refresh()
 
     assert set(resolver._cache.keys()) == {"kid-current", "kid-old"}
@@ -306,7 +310,7 @@ def test_multi_key_jwks_populates_one_cache_entry_per_kid():
 
 def test_multi_key_jwks_verifies_tokens_under_either_kid():
     """Both keys in a two-key JWKS must independently verify a token."""
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     validator = _rotation_validator(resolver)
 
     keys = [
@@ -319,7 +323,7 @@ def test_multi_key_jwks_verifies_tokens_under_either_kid():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         current = validator.validate_access_token(
             _rs256_access_token(_RSA_PRIVATE_PEM, kid="kid-current")
         )
@@ -335,7 +339,7 @@ def test_multi_key_jwks_verifies_tokens_under_either_kid():
 
 
 def test_non_sig_keys_skipped():
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     enc_jwk = {**_make_jwk("enc-key"), "use": "enc"}
     sig_jwk = _make_jwk("sig-key")
     payload = json.dumps({"keys": [enc_jwk, sig_jwk]}).encode()
@@ -345,7 +349,7 @@ def test_non_sig_keys_skipped():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch(_FETCH, return_value=mock_resp):
         with pytest.raises(LookupError):
             resolver.resolve("enc-key")
         secret = resolver.resolve("sig-key")
@@ -363,6 +367,7 @@ def test_build_access_validator_uses_jwks_resolver_when_uri_set():
     settings = MagicMock()
     settings.ACCESS_TOKEN_ALGORITHM = "RS256"
     settings.JWKS_URI = "http://auth/jwks.json"
+    settings.ENVIRONMENT = "local"
     settings.JWKS_CACHE_TTL_SECONDS = 300
     settings.TOKEN_STRICT_VALIDATION = False
     del settings.TOKEN_ISSUER
@@ -378,13 +383,13 @@ def test_build_access_validator_uses_jwks_resolver_when_uri_set():
 
 
 def test_guarded_refresh_rate_limited_skips_fetch() -> None:
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     mock_resp = MagicMock()
     mock_resp.read.return_value = _make_jwks_response(["kid-a"])
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+    with patch(_FETCH, return_value=mock_resp) as mock_open:
         resolver._guarded_refresh()  # first call — fetches, sets _last_refresh_attempt
         resolver._guarded_refresh()  # second call — rate-limited, hits line 92 early return
 
@@ -392,7 +397,7 @@ def test_guarded_refresh_rate_limited_skips_fetch() -> None:
 
 
 def test_guarded_refresh_inner_lock_double_check() -> None:
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     resolver._last_refresh_attempt = 0.0
 
     call_count = [0]
@@ -423,21 +428,21 @@ def test_refresh_stale_cache_served_on_fetch_failure() -> None:
 
     from auth_sdk_m8.schemas.auth import TokenSecret
 
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     resolver._cache = {
         "old-kid": TokenSecret(secret_key=SecretStr("old-key"), algorithm="RS256")
     }
 
-    with patch("urllib.request.urlopen", side_effect=OSError("connection refused")):
+    with patch(_FETCH, side_effect=OSError("connection refused")):
         resolver._refresh()  # should serve stale cache, not raise
 
     assert "old-kid" in resolver._cache
 
 
 def test_refresh_raises_when_cache_empty_and_fetch_fails() -> None:
-    resolver = JwksKeyResolver("http://auth/jwks.json")
+    resolver = JwksKeyResolver("https://auth/jwks.json")
     # Cache is empty — no stale fallback available.
-    with patch("urllib.request.urlopen", side_effect=OSError("connection refused")):
+    with patch(_FETCH, side_effect=OSError("connection refused")):
         with pytest.raises(OSError):
             resolver._refresh()
 
@@ -478,14 +483,14 @@ def _rotation_validator(resolver: JwksKeyResolver) -> TokenValidator:
 
 
 def test_resolver_satisfies_refreshable_protocol() -> None:
-    assert isinstance(JwksKeyResolver("http://auth/jwks.json"), RefreshableKeyResolver)
+    assert isinstance(JwksKeyResolver("https://auth/jwks.json"), RefreshableKeyResolver)
 
 
 def test_refresh_returns_none_when_throttled() -> None:
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     opener = _jwks_endpoint(_make_jwks_response(["kid-1"]))
 
-    with patch("urllib.request.urlopen", opener):
+    with patch(_FETCH, opener):
         resolver.resolve("kid-1")  # populates cache, arms the throttle
         assert resolver.refresh("kid-1") is None
 
@@ -493,13 +498,13 @@ def test_refresh_returns_none_when_throttled() -> None:
 
 
 def test_refresh_returns_rotated_key_under_unchanged_kid() -> None:
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     opener = _jwks_endpoint(
         _make_jwks_response(["kid-1"]),
         _make_jwks_response(["kid-1"], _ROTATED_PUBLIC_PEM),
     )
 
-    with patch("urllib.request.urlopen", opener):
+    with patch(_FETCH, opener):
         original = resolver.resolve("kid-1")
         resolver._last_refresh_attempt = 0.0  # throttle window elapsed
         rotated = resolver.refresh("kid-1")
@@ -512,13 +517,13 @@ def test_refresh_returns_rotated_key_under_unchanged_kid() -> None:
 
 
 def test_refresh_returns_none_for_kid_absent_from_refreshed_set() -> None:
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     opener = _jwks_endpoint(
         _make_jwks_response(["kid-1"]),
         _make_jwks_response(["kid-2"]),
     )
 
-    with patch("urllib.request.urlopen", opener):
+    with patch(_FETCH, opener):
         resolver.resolve("kid-1")
         resolver._last_refresh_attempt = 0.0
         assert resolver.refresh("kid-1") is None
@@ -526,14 +531,14 @@ def test_refresh_returns_none_for_kid_absent_from_refreshed_set() -> None:
 
 def test_refresh_serves_stale_cache_when_the_fetch_fails() -> None:
     """A failed escalation must not evict a cache that still works."""
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     opener = _jwks_endpoint(_make_jwks_response(["kid-1"]))
 
-    with patch("urllib.request.urlopen", opener):
+    with patch(_FETCH, opener):
         cached = resolver.resolve("kid-1")
 
     resolver._last_refresh_attempt = 0.0
-    with patch("urllib.request.urlopen", side_effect=OSError("connection refused")):
+    with patch(_FETCH, side_effect=OSError("connection refused")):
         returned = resolver.refresh("kid-1")
 
     assert returned is not None
@@ -547,14 +552,14 @@ def test_refresh_serves_stale_cache_when_the_fetch_fails() -> None:
 
 def test_validator_recovers_when_the_key_changes_under_a_fixed_kid() -> None:
     """The J3 case: cache_ttl is an hour, recovery must not wait for it."""
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     validator = _rotation_validator(resolver)
     opener = _jwks_endpoint(
         _make_jwks_response(["kid-1"]),
         _make_jwks_response(["kid-1"], _ROTATED_PUBLIC_PEM),
     )
 
-    with patch("urllib.request.urlopen", opener):
+    with patch(_FETCH, opener):
         # Warm the cache with the pre-rotation key.
         validator.validate_access_token(_rs256_access_token(_RSA_PRIVATE_PEM))
         resolver._last_refresh_attempt = 0.0  # one _MIN_REFRESH_INTERVAL later
@@ -571,11 +576,11 @@ def test_validator_recovers_when_the_key_changes_under_a_fixed_kid() -> None:
 
 
 def test_validator_rejects_a_forged_signature_after_the_escalation() -> None:
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     validator = _rotation_validator(resolver)
     opener = _jwks_endpoint(_make_jwks_response(["kid-1"]))
 
-    with patch("urllib.request.urlopen", opener):
+    with patch(_FETCH, opener):
         validator.validate_access_token(_rs256_access_token(_RSA_PRIVATE_PEM))
         resolver._last_refresh_attempt = 0.0
         with pytest.raises(InvalidToken):
@@ -586,11 +591,11 @@ def test_validator_rejects_a_forged_signature_after_the_escalation() -> None:
 
 def test_invalid_signature_flood_costs_at_most_one_fetch_per_interval() -> None:
     """The escalation is attacker-triggerable; the throttle is what bounds it."""
-    resolver = JwksKeyResolver("http://auth/jwks.json", cache_ttl=3600)
+    resolver = JwksKeyResolver("https://auth/jwks.json", cache_ttl=3600)
     validator = _rotation_validator(resolver)
     opener = _jwks_endpoint(_make_jwks_response(["kid-1"]))
 
-    with patch("urllib.request.urlopen", opener):
+    with patch(_FETCH, opener):
         validator.validate_access_token(_rs256_access_token(_RSA_PRIVATE_PEM))
         resolver._last_refresh_attempt = 0.0  # allow exactly one escalation
         for _ in range(25):
@@ -601,3 +606,121 @@ def test_invalid_signature_flood_costs_at_most_one_fetch_per_interval() -> None:
 
     # One warm-up fetch + one escalation, not one per forged token.
     assert opener.call_count == 2
+
+
+# ── R13: no redirects, http only on request ──────────────────────────────────
+
+
+def test_jwks_key_resolver_rejects_plain_http_by_default() -> None:
+    with pytest.raises(ValueError, match="allow_insecure=True"):
+        JwksKeyResolver("http://auth/jwks.json")
+
+
+def test_jwks_key_resolver_accepts_plain_http_when_allowed() -> None:
+    resolver = JwksKeyResolver("http://auth/jwks.json", allow_insecure=True)
+    assert resolver._jwks_uri == "http://auth/jwks.json"
+
+
+def test_redirect_handler_refuses_https_to_http_downgrade() -> None:
+    """An https JWKS URI that 302s to http is refused, never followed."""
+    import urllib.error
+    import urllib.request
+    from email.message import Message
+
+    from auth_sdk_m8.security.jwks_resolver import _OPENER, _RefuseRedirects
+
+    assert any(isinstance(h, _RefuseRedirects) for h in _OPENER.handlers)
+    req = urllib.request.Request("https://auth.example.com/jwks.json")
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _RefuseRedirects().redirect_request(
+            req, MagicMock(), 302, "Found", Message(), "http://evil.example/jwks"
+        )
+    assert excinfo.value.code == 302
+    assert "redirects are refused" in str(excinfo.value)
+    assert "evil.example" not in str(excinfo.value)  # Location is not echoed
+
+
+@pytest.fixture
+def redirecting_server():
+    """A local server: ``/redirect`` answers 302 to ``/jwks``, which serves keys."""
+    import http.server
+    import threading
+
+    hits: list[str] = []
+    body = _make_jwks_response(["kid-1"])
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            if self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", "/jwks")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", hits
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_fetch_does_not_follow_a_redirect(redirecting_server) -> None:
+    import urllib.error
+
+    base, hits = redirecting_server
+    direct = JwksKeyResolver(f"{base}/jwks", allow_insecure=True)
+    assert direct._fetch_jwks()[0]["kid"] == "kid-1"  # the server works
+
+    hits.clear()
+    resolver = JwksKeyResolver(f"{base}/redirect", allow_insecure=True)
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        resolver.resolve("kid-1")
+    assert excinfo.value.code == 302
+    assert hits == ["/redirect"]  # the target was never requested
+
+
+@pytest.mark.parametrize(
+    ("environment", "allow_internal_http", "uri", "allowed"),
+    [
+        ("local", False, "http://auth/jwks.json", True),
+        ("development", False, "http://auth/jwks.json", True),
+        ("staging", False, "http://auth/jwks.json", False),
+        ("production", False, "http://auth/jwks.json", False),
+        ("production", True, "http://auth/jwks.json", True),
+        ("production", False, "https://auth.example.com/jwks.json", True),
+    ],
+)
+def test_build_access_validator_gates_plain_http_jwks(
+    environment: str, allow_internal_http: bool, uri: str, allowed: bool
+) -> None:
+    """The factory allows http exactly where config_health allows internal HTTP."""
+    from types import SimpleNamespace
+
+    from auth_sdk_m8.security import build_access_validator
+
+    settings = SimpleNamespace(
+        ACCESS_TOKEN_ALGORITHM="RS256",
+        JWKS_URI=uri,
+        JWKS_CACHE_TTL_SECONDS=300,
+        TOKEN_STRICT_VALIDATION=False,
+        ENVIRONMENT=environment,
+        ALLOW_INTERNAL_HTTP=allow_internal_http,
+    )
+    if allowed:
+        validator = build_access_validator(settings)
+        assert isinstance(validator._key_resolver, JwksKeyResolver)
+    else:
+        with pytest.raises(ValueError, match="plain http"):
+            build_access_validator(settings)
