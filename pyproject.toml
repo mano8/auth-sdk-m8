@@ -31,7 +31,8 @@ dependencies = [
 [project.optional-dependencies]
 # JWT encode/decode (core/security.py); cryptography required for RS256/ES256 and JWKS
 security = [
-    "PyJWT>=2.13.0",
+    # Security floor: excludes PYSEC-2026-4141 / PYSEC-2026-4183 (fixed in 2.15.0).
+    "PyJWT>=2.15.0",
     "cryptography>=48.0.1",
 ]
 # FastAPI cookie helpers + BaseController (core/security.py cookie methods, controllers/base.py)
@@ -75,7 +76,8 @@ observability = [
 ]
 # Install every optional feature
 all = [
-    "PyJWT>=2.13.0",
+    # Security floor on PyJWT — see the `security` extra.
+    "PyJWT>=2.15.0",
     "cryptography>=48.0.1",
     "fastapi>=0.136.3",
     # Security floor on the transitive Starlette dep — see the `fastapi` extra.

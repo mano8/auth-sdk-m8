@@ -11,6 +11,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Security
+
+- **PyJWT floor raised to `2.15.0`.** The `security` and `all` extras
+  declared `PyJWT>=2.13.0`, so an install without the constraints file could
+  still resolve `2.13.x` or `2.14.x`. `2.14.0` is still affected by
+  PYSEC-2026-4141 and PYSEC-2026-4183, both fixed in `2.15.0`, and `2.13.0`
+  by thirteen more. Both extras now declare `PyJWT>=2.15.0`. The shipped
+  constraints already pinned `pyjwt==2.15.1`, so locked installs do not
+  change.
+
 ## [3.4.1] - 2026-12-15
 
 Patch release: settings errors no longer print configuration values. No API,
