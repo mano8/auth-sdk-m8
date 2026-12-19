@@ -166,10 +166,18 @@ def _check_strict_mode(settings: _SettingsProto, environment: str) -> list[str]:
         return []
     fatal: list[str] = []
     allowed_origins: list[str] = getattr(settings, "ALLOWED_ORIGINS", []) or []
-    if "*" in allowed_origins:
+    # parse_cors() is the real control for BACKEND_CORS_ORIGINS: its host regex
+    # rejects any '*' at settings construction. On CommonSettings a '*' reaches
+    # ALLOWED_ORIGINS only through FRONTEND_HOST, an HttpUrl that accepts
+    # 'http://*' or 'https://*.example.com' and is appended without parse_cors.
+    # Match '*' anywhere in an origin, so this check also covers that path and
+    # settings objects that compute ALLOWED_ORIGINS on their own.
+    # The message names the fields, never the origin values (3.4.1 posture).
+    if any("*" in origin for origin in allowed_origins):
         fatal.append(
             "CONFIG: STRICT_PRODUCTION_MODE=true but ALLOWED_ORIGINS contains "
-            "a wildcard ('*') origin — specify explicit origins instead."
+            "a wildcard ('*') origin — specify explicit origins instead "
+            "(check FRONTEND_HOST and BACKEND_CORS_ORIGINS)."
         )
     if environment not in {"local"}:
         cookie_secure: bool = getattr(settings, "SESSION_COOKIE_SECURE", True)
