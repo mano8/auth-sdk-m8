@@ -953,6 +953,40 @@ def test_strict_mode_wildcard_cors_is_fatal() -> None:
     assert any("wildcard" in e for e in logger.criticals)
 
 
+def test_strict_mode_partial_wildcard_cors_is_fatal() -> None:
+    """A '*' inside an origin is a wildcard too, not only a bare '*'."""
+    settings = _strict_base(ALLOWED_ORIGINS=["https://*.example.com"])
+    logger = DummyLogger()
+    with pytest.raises(ConfigurationError):
+        check_config_health(settings, logger)
+    assert any("wildcard" in e for e in logger.criticals)
+
+
+@pytest.mark.parametrize(
+    "origins", ["*", "https://*.example.com", "https://a.example.com,*"]
+)
+def test_backend_cors_origins_rejects_wildcard(origins: str) -> None:
+    """parse_cors is the real control: a '*' never passes BACKEND_CORS_ORIGINS."""
+    with pytest.raises(ValueError, match="Invalid host in BACKEND_CORS_ORIGINS"):
+        IsolatedSettings(**{**VALID_SETTINGS_KWARGS, "BACKEND_CORS_ORIGINS": origins})
+
+
+@pytest.mark.parametrize("frontend", ["http://*", "https://*.example.com"])
+def test_strict_mode_wildcard_frontend_host_is_fatal(frontend: str) -> None:
+    """FRONTEND_HOST bypasses parse_cors, so the strict check must catch it."""
+    from auth_sdk_m8.core.config_health import _check_strict_mode
+
+    settings = IsolatedSettings(**{**VALID_SETTINGS_KWARGS, "FRONTEND_HOST": frontend})
+    assert any("*" in origin for origin in settings.ALLOWED_ORIGINS)
+    assert _check_strict_mode(settings, "local") == []  # strict mode off
+
+    strict = settings.model_copy(update={"STRICT_PRODUCTION_MODE": True})
+    fatal = _check_strict_mode(strict, "local")
+    assert len(fatal) == 1
+    assert "wildcard" in fatal[0] and "FRONTEND_HOST" in fatal[0]
+    assert frontend not in fatal[0]  # names the fields, never the values
+
+
 def test_strict_mode_insecure_cookie_non_local_is_fatal() -> None:
     """SESSION_COOKIE_SECURE=false outside local env should be fatal in strict mode."""
     settings = _strict_base(ENVIRONMENT="staging", SESSION_COOKIE_SECURE=False)
