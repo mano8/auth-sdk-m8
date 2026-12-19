@@ -135,3 +135,75 @@ def test_meta_route_serves_a_subclass_with_its_extra_fields() -> None:
     assert resp.json()["oauth_providers"] == ["google"]
     schema = app.openapi()["components"]["schemas"]
     assert "oauth_providers" in schema["_ExtendedMeta"]["properties"]
+
+
+# ── Issuer requirement fields on ServiceContract (optional, additive) ─────────
+
+
+def _contract(**extra: object) -> ServiceContract:
+    return ServiceContract(name="svc", version="1.0", range="^1.0.0", **extra)  # type: ignore[arg-type]
+
+
+def test_contract_without_issuer_fields_still_validates_and_omits_them() -> None:
+    contract = _contract()
+    assert contract.issuer_minimum_supported is None
+    assert contract.issuer_recommended_minimum is None
+    dumped = contract.model_dump()
+    assert "issuer_minimum_supported" not in dumped
+    assert "issuer_recommended_minimum" not in dumped
+    assert ServiceContract.model_validate(dumped) == contract
+
+
+def test_contract_issuer_fields_round_trip() -> None:
+    contract = _contract(
+        issuer_minimum_supported=">=1.2.0,<2.0.0",
+        issuer_recommended_minimum="1.3.0",
+    )
+    dumped = contract.model_dump()
+    assert dumped["issuer_minimum_supported"] == ">=1.2.0,<2.0.0"
+    assert dumped["issuer_recommended_minimum"] == "1.3.0"
+    assert ServiceContract.model_validate_json(contract.model_dump_json()) == contract
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"issuer_minimum_supported": ""},
+        {"issuer_minimum_supported": ">=" + "1" * 200},
+        {"issuer_recommended_minimum": ""},
+        {"issuer_recommended_minimum": "1" * 65},
+    ],
+)
+def test_contract_issuer_fields_are_bounded(extra: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        _contract(**extra)
+
+
+def test_meta_route_omits_unset_issuer_fields() -> None:
+    body = _client().get("/meta").json()
+    assert set(body["contract"]) == {"name", "version", "range"}
+
+
+def test_meta_route_serves_declared_issuer_fields_and_documents_them() -> None:
+    meta = _make_meta().model_copy(
+        update={
+            "contract": _contract(
+                issuer_minimum_supported=">=1.2.0,<2.0.0",
+                issuer_recommended_minimum="1.3.0",
+            )
+        }
+    )
+    app = FastAPI()
+    mount_service_meta(app, meta)
+    client = TestClient(app)
+    contract = client.get("/meta").json()["contract"]
+    assert contract["issuer_minimum_supported"] == ">=1.2.0,<2.0.0"
+    assert contract["issuer_recommended_minimum"] == "1.3.0"
+    schema = client.get("/openapi.json").json()["components"]["schemas"][
+        "ServiceContract"
+    ]
+    assert {"issuer_minimum_supported", "issuer_recommended_minimum"} <= set(
+        schema["properties"]
+    )
+    (example,) = schema["examples"]
+    assert {"issuer_minimum_supported", "issuer_recommended_minimum"} <= set(example)

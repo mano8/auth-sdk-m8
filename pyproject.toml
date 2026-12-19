@@ -50,6 +50,11 @@ redis = [
 events = [
     "httpx>=0.28.1",
 ]
+# Issuer compatibility verdict and /meta client (issuer/)
+issuer = [
+    "httpx>=0.28.1",
+    "packaging>=24.0",
+]
 # CommonSettings base class (core/config.py)
 config = [
     "pydantic-settings>=2.14.2",
@@ -90,6 +95,7 @@ all = [
     "pymysql>=1.2.0",
     "psycopg2-binary>=2.9.12",
     "prometheus-client>=0.25.0",
+    "packaging>=24.0",
 ]
 # Development / test extras
 dev = [
