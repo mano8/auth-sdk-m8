@@ -30,6 +30,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
   startup. The message names the fields, never the values. Outside strict
   mode nothing changes. Starlette matches `allow_origins` exactly, so such
   an origin never matched a real browser origin.
+- **The JWKS fetch never follows a redirect.** `JwksKeyResolver` fetched with
+  `urllib.request.urlopen`, which follows redirects across schemes, so an
+  `https://` `JWKS_URI` answering `302 Location: http://…` was fetched in
+  clear text, where the key set could be swapped. The resolver now fetches
+  through an opener that refuses every redirect: the fetch fails, and the
+  stale cache (if any) is served as for any other fetch failure. The 1 MiB
+  cap, timeout, throttle and stale fallback are unchanged. The `Location`
+  value is not logged.
+- **`JwksKeyResolver` refuses a plain `http://` URI unless
+  `allow_insecure=True`.** The new keyword-only argument defaults to
+  `False`, so the primitive is safe on its own. `build_access_validator`
+  passes it from the same rule `check_config_health` applies to internal
+  URLs, now exported as `config_health.internal_http_allowed`: `http` is
+  allowed in `local` and `development`, or with `ALLOW_INTERNAL_HTTP=true`.
+
+### Changed
+
+- **Behaviour change:** in `staging` or `production`, an `http://`
+  `JWKS_URI` without `ALLOW_INTERNAL_HTTP=true` now fails when the validator
+  is built. It used to start with a warning, and strict mode already made it
+  fatal. Set `ALLOW_INTERNAL_HTTP=true` when the issuer is reached over a
+  trusted internal network, or use `https`. Code that constructs
+  `JwksKeyResolver` directly with an `http://` URI must pass
+  `allow_insecure=True`.
 
 ## [3.4.1] - 2026-12-15
 
