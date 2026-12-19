@@ -175,6 +175,68 @@ def _parse_requirement(
     return specifier, recommended
 
 
+def _verdict(
+    code: Optional[IssuerCode],
+    reason: str,
+    observed_version: Optional[str],
+    expected: str,
+    below_recommended: bool = False,
+) -> IssuerCompatibility:
+    """Build a verdict whose status follows from *code* (``None``: compatible)."""
+    status: IssuerStatus = "compatible" if code is None else CODE_STATUS[code]
+    return IssuerCompatibility(
+        status, code, reason, observed_version, expected, below_recommended
+    )
+
+
+def _judge_version(
+    raw: str,
+    specifier: SpecifierSet,
+    recommended: Optional[Version],
+    expected: str,
+) -> IssuerCompatibility:
+    """Judge a non-empty issuer version string against the declared floors."""
+    shown = display_untrusted(raw)
+    try:
+        version = Version(raw)
+    except InvalidVersion:
+        reason = f"issuer version {shown} is not a PEP 440 version"
+        return _verdict(ISSUER_META_VERSION_MISSING, reason, shown, expected)
+    if not specifier.contains(version, prereleases=True):
+        reason = f"issuer version {shown} is outside {expected!r}"
+        return _verdict(ISSUER_VERSION_UNSUPPORTED, reason, shown, expected)
+    if recommended is not None and version < recommended:
+        reason = (
+            f"issuer version {shown} is supported but below the recommended "
+            f"{str(recommended)!r}"
+        )
+        return _verdict(None, reason, shown, expected, below_recommended=True)
+    return _verdict(
+        None, f"issuer version {shown} satisfies {expected!r}", shown, expected
+    )
+
+
+def _judge_observation(
+    meta: IssuerMetaObservation,
+    expected_service: str,
+    specifier: SpecifierSet,
+    recommended: Optional[Version],
+    expected: str,
+) -> IssuerCompatibility:
+    """Check identity first, then the version."""
+    if meta.service != expected_service or meta.contract_name != expected_service:
+        reason = (
+            f"issuer identifies as service={display_untrusted(meta.service)}, "
+            f"contract.name={display_untrusted(meta.contract_name)}; "
+            f"expected {display_untrusted(expected_service)}"
+        )
+        return _verdict(ISSUER_IDENTITY_MISMATCH, reason, None, expected)
+    if not meta.version:
+        reason = "issuer /meta carries no version"
+        return _verdict(ISSUER_META_VERSION_MISSING, reason, None, expected)
+    return _judge_version(meta.version, specifier, recommended, expected)
+
+
 def evaluate_issuer_compatibility(
     meta: Optional[IssuerMetaObservation],
     *,
@@ -192,12 +254,11 @@ def evaluate_issuer_compatibility(
     Args:
         meta: The observed ``/meta`` identity, or ``None`` when the fetch
             failed.
-        expected_service: The service name both ``service`` and
-            ``contract.name`` must equal.
-        minimum_supported: PEP 440 specifier set the version must satisfy,
-            e.g. ``">=1.2.0,<2.0.0"``.
-        recommended_minimum: Optional version below which a compatible
-            issuer is flagged ``below_recommended``.
+        expected_service: The name both ``service`` and ``contract.name``
+            must equal.
+        minimum_supported: PEP 440 specifier set, e.g. ``">=1.2.0,<2.0.0"``.
+        recommended_minimum: Version below which a compatible issuer is
+            flagged ``below_recommended``, or ``None``.
         error: The fetch failure, or ``None`` when *meta* was read.
 
     Returns:
@@ -211,74 +272,10 @@ def evaluate_issuer_compatibility(
         expected_service, minimum_supported, recommended_minimum
     )
     expected = minimum_supported.strip()
-
     if error is not None:
         if meta is not None:
             raise ValueError("pass exactly one of meta and error")
-        return IssuerCompatibility(
-            status=CODE_STATUS[error.code],
-            code=error.code,
-            reason=error.reason,
-            observed_version=None,
-            expected=expected,
-        )
+        return _verdict(error.code, error.reason, None, expected)
     if meta is None:
         raise ValueError("pass exactly one of meta and error")
-
-    if meta.service != expected_service or meta.contract_name != expected_service:
-        return IssuerCompatibility(
-            status="incompatible",
-            code=ISSUER_IDENTITY_MISMATCH,
-            reason=(
-                f"issuer identifies as service={display_untrusted(meta.service)}, "
-                f"contract.name={display_untrusted(meta.contract_name)}; "
-                f"expected {display_untrusted(expected_service)}"
-            ),
-            observed_version=None,
-            expected=expected,
-        )
-
-    if not meta.version:
-        return IssuerCompatibility(
-            status="unknown",
-            code=ISSUER_META_VERSION_MISSING,
-            reason="issuer /meta carries no version",
-            observed_version=None,
-            expected=expected,
-        )
-    shown = display_untrusted(meta.version)
-    try:
-        version = Version(meta.version)
-    except InvalidVersion:
-        return IssuerCompatibility(
-            status="unknown",
-            code=ISSUER_META_VERSION_MISSING,
-            reason=f"issuer version {shown} is not a PEP 440 version",
-            observed_version=shown,
-            expected=expected,
-        )
-
-    if not specifier.contains(version, prereleases=True):
-        return IssuerCompatibility(
-            status="incompatible",
-            code=ISSUER_VERSION_UNSUPPORTED,
-            reason=f"issuer version {shown} is outside {expected!r}",
-            observed_version=shown,
-            expected=expected,
-        )
-
-    below = recommended is not None and version < recommended
-    reason = (
-        f"issuer version {shown} is supported but below the recommended "
-        f"{str(recommended)!r}"
-        if below
-        else f"issuer version {shown} satisfies {expected!r}"
-    )
-    return IssuerCompatibility(
-        status="compatible",
-        code=None,
-        reason=reason,
-        observed_version=shown,
-        expected=expected,
-        below_recommended=below,
-    )
+    return _judge_observation(meta, expected_service, specifier, recommended, expected)

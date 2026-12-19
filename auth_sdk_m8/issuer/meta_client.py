@@ -17,7 +17,7 @@ Requires the ``issuer`` extra:  ``pip install "auth-sdk-m8[issuer]"``.
 from __future__ import annotations
 
 import json
-from typing import Final, Union
+from typing import Final, TypeGuard, Union
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -106,6 +106,15 @@ def parse_issuer_meta(status_code: int, body: bytes) -> IssuerMetaResult:
         return _invalid(f"issuer /meta answered HTTP {status_code}")
     if len(body) > MAX_META_BYTES:
         return _invalid(f"issuer /meta body exceeds {MAX_META_BYTES} bytes")
+    return _parse_document(body)
+
+
+def _non_empty_str(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value)
+
+
+def _parse_document(body: bytes) -> IssuerMetaResult:
+    """Read the identity fields of a ``/meta`` body (status already 200)."""
     try:
         document: object = json.loads(body)
     except ValueError:  # JSONDecodeError and UnicodeDecodeError
@@ -115,15 +124,15 @@ def parse_issuer_meta(status_code: int, body: bytes) -> IssuerMetaResult:
     service = document.get("service")
     contract = document.get("contract")
     contract_name = contract.get("name") if isinstance(contract, dict) else None
-    if not isinstance(service, str) or not service:
+    if not _non_empty_str(service):
         return _invalid("issuer /meta has no service")
-    if not isinstance(contract_name, str) or not contract_name:
+    if not _non_empty_str(contract_name):
         return _invalid("issuer /meta has no contract.name")
     version = document.get("version")
     return IssuerMetaObservation(
         service=service,
         contract_name=contract_name,
-        version=version if isinstance(version, str) and version else None,
+        version=version if _non_empty_str(version) else None,
     )
 
 
