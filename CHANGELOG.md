@@ -20,6 +20,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
   by thirteen more. Both extras now declare `PyJWT>=2.15.0`. The shipped
   constraints already pinned `pyjwt==2.15.1`, so locked installs do not
   change.
+- **Strict mode catches a wildcard CORS origin from `FRONTEND_HOST`.** The
+  `STRICT_PRODUCTION_MODE` check looked for a bare `'*'` in
+  `ALLOWED_ORIGINS`, which `CommonSettings` can never hold: `parse_cors`
+  rejects any `*` in `BACKEND_CORS_ORIGINS`. But `FRONTEND_HOST`, an
+  `HttpUrl`, accepts `http://*` or `https://*.example.com` and is appended to
+  `ALLOWED_ORIGINS` without `parse_cors`. The check now matches `*` anywhere
+  in an origin, so a strict-mode service with such a `FRONTEND_HOST` fails at
+  startup. The message names the fields, never the values. Outside strict
+  mode nothing changes. Starlette matches `allow_origins` exactly, so such
+  an origin never matched a real browser origin.
 
 ## [3.4.1] - 2026-12-15
 
