@@ -109,6 +109,7 @@ dev = [
     "bandit>=1.9.4",
     "pip-audit>=2.7.3",
     "mypy>=2.1.0",
+    "lizard==1.26.1",
     "hypothesis>=6.140.0",
     # Build backend + frontend, used with --no-isolation by the packed
     # wheel/sdist export test (tests/test_packaging.py) so it verifies the

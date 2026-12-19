@@ -1,0 +1,11 @@
+# lizard baseline: functions over Codacy's Lizard limits (cyclomatic
+# complexity 10, 50 lines of code) when the complexity gate was added
+# (2026-12-19). The CI `lint` job's lizard step skips them; every other
+# function must stay within the limits. Delete a line once its function is
+# refactored under the limits. Never add one: split the function instead.
+
+./auth_sdk_m8/core/config_health.py:_check_production_env
+./auth_sdk_m8/core/config_health.py:_check_role_config
+./auth_sdk_m8/observability/metrics.py:setup
+./auth_sdk_m8/security/factory.py:build_access_validator
+./auth_sdk_m8/security/refresh_token_policy.py:_decode_refresh
