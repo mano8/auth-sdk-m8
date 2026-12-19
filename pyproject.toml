@@ -122,7 +122,7 @@ packages = ["auth_sdk_m8"]
 # ─── Ruff ────────────────────────────────────────────────────────────────────
 [tool.ruff]
 line-length = 88
-target-version = "py314"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "C90", "D"]
