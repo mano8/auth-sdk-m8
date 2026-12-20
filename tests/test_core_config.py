@@ -172,7 +172,9 @@ def test_common_settings_empty_required_field() -> None:
 
 def test_common_settings_insecure_default_secret() -> None:
     kwargs = {**VALID_SETTINGS_KWARGS, "DB_PASSWORD": "changethis"}
-    with pytest.raises(Exception, match="Insecure default|strong password"):
+    with pytest.raises(
+        Exception, match="Placeholder value 'changethis' in DB_PASSWORD"
+    ):
         IsolatedSettings(**kwargs)
 
 
@@ -1176,7 +1178,9 @@ class _SecretCustomField(IsolatedSettings):
 
 
 def test_enforce_insecure_default_secret_raises() -> None:
-    with pytest.raises(Exception, match="Insecure default"):
+    with pytest.raises(
+        Exception, match="Placeholder value 'changethis' in CUSTOM_SECRET"
+    ):
         _SecretCustomField(**{**VALID_SETTINGS_KWARGS, "CUSTOM_SECRET": "changethis"})
 
 

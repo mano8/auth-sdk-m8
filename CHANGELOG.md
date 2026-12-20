@@ -43,6 +43,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Security
 
+- **The `changethis` placeholder always refuses startup (settings
+  validation `SV-D1`).** `CommonSettings` refused it only as an exact,
+  whole value of the four `secret_fields`, so a derived string
+  (`changethis_x`), a nested value, a mapping such as a consumer registry
+  and every other field passed. A new primitive,
+  `auth_sdk_m8.core.placeholders`, finds a case-insensitive `changethis`
+  in strings, `SecretStr`, bytes, paths, URLs, mappings, sequences, sets
+  and models. `CommonSettings` runs it twice: before validation, over the
+  raw input from every source, and after it, over the final model, so a
+  code default is caught too. No environment is exempt. The error names
+  each field path and never a value. The exact-match check in
+  `enforce_secure_and_required_values` is removed; its message,
+  `Insecure default value for …`, is replaced by
+  `Placeholder value 'changethis' in …`.
 - **PyJWT floor raised to `2.15.0`.** The `security` and `all` extras
   declared `PyJWT>=2.13.0`, so an install without the constraints file could
   still resolve `2.13.x` or `2.14.x`. `2.14.0` is still affected by
@@ -77,6 +91,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Changed
 
+- **Operator action required: any setting that contains `changethis` now
+  refuses startup**, in every environment, including `local` and
+  non-secret fields (`DB_USER=changethis_user`, `ACCESS_KEY_ID=changethis_hex_kid`).
+  Replace every placeholder, derived forms included, before upgrading.
 - **Behaviour change:** in `staging` or `production`, an `http://`
   `JWKS_URI` without `ALLOW_INTERNAL_HTTP=true` now fails when the validator
   is built. It used to start with a warning, and strict mode already made it
