@@ -120,7 +120,8 @@ def test_transport_accepts_the_documented_rule() -> None:
 )
 def test_transport_refuses(value: str) -> None:
     message = _refuses(secret_transport(), value, SecretStr)
-    assert "must be a valid secret key" in message
+    # Control characters are refused on the raw input, before the class rule.
+    assert "must be a valid secret key" in message or "control characters" in message
     assert value not in message
 
 
@@ -144,7 +145,8 @@ def test_password_accepts_a_strong_password() -> None:
     ],
 )
 def test_password_refuses(value: str) -> None:
-    assert "must be a strong password" in _refuses(secret_password(), value, SecretStr)
+    message = _refuses(secret_password(), value, SecretStr)
+    assert "must be a strong password" in message or "control characters" in message
 
 
 def test_secret_material_declared_format() -> None:

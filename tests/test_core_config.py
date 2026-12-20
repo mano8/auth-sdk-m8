@@ -102,7 +102,7 @@ def test_parse_cors_strips_trailing_slash() -> None:
 
 
 def test_parse_cors_invalid_origin() -> None:
-    with pytest.raises(ValueError, match="Invalid host"):
+    with pytest.raises(ValueError, match="Invalid origin"):
         parse_cors("not-a-url")
 
 
@@ -969,7 +969,9 @@ def test_strict_mode_partial_wildcard_cors_is_fatal() -> None:
 )
 def test_backend_cors_origins_rejects_wildcard(origins: str) -> None:
     """parse_cors is the real control: a '*' never passes BACKEND_CORS_ORIGINS."""
-    with pytest.raises(ValueError, match="Invalid host in BACKEND_CORS_ORIGINS"):
+    with pytest.raises(
+        ValueError, match="Invalid origin in BACKEND_CORS_ORIGINS at entry"
+    ):
         IsolatedSettings(**{**VALID_SETTINGS_KWARGS, "BACKEND_CORS_ORIGINS": origins})
 
 

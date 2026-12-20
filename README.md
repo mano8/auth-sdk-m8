@@ -766,6 +766,25 @@ also refuses NUL and other control characters, and a blank optional value reads 
 classification. A subclass that adds a field declares its class the same way; a subclass secret
 joins the distinctness check automatically.
 
+**Settings audit (`auth_sdk_m8.testing.settings_audit`).** Every service runs it over its own
+settings class in its test suite:
+
+```python
+from auth_sdk_m8.testing.settings_audit import assert_settings_audit
+
+def test_settings_audit() -> None:
+    assert_settings_audit(Settings, VALID_SETTINGS_KWARGS)  # kwargs that build a valid instance
+```
+
+It fails on: a field with no class or several (`classification`); a secret-class field that is
+not a `SecretStr` (`secret-type`); `secret_fields`/`secret_keys`/`passwords` that differ from the
+classification (`secret-lists`); a secret visible in `repr`, `str` or a dump (`redaction`); two
+secrets sharing a value (`distinct`); a malicious vector of a field's class that is accepted
+(`vector`); and a refusal that repeats the refused value (`echo`). The vectors are published as
+`auth_sdk_m8/testing/settings_vectors.json` (`load_settings_vectors()`): placeholder variants for
+every class, plus per class oversize values, NUL/CR/LF, shell metacharacters,
+`file:`/`javascript:`/userinfo/fragment URLs, path traversal, out-of-range numbers and `none`.
+
 | Setting | SDK default | `local` / dev | fa-auth-m8 `hardened_m8` | fastapi-m8 consumer | Production overlay |
 | --- | --- | --- | --- | --- | --- |
 | `ACCESS_TOKEN_ALGORITHM` | `RS256` | any | `RS256` | `RS256` | `RS256` |
