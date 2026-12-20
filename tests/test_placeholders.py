@@ -24,7 +24,12 @@ from auth_sdk_m8.core.placeholders import (
     find_placeholders,
     placeholder_error,
 )
-from tests.conftest import PROD_VALID_KEY, VALID_SETTINGS_KWARGS, IsolatedSettings
+from tests.conftest import (
+    PROD_KEYS,
+    PROD_VALID_KEY,
+    VALID_SETTINGS_KWARGS,
+    IsolatedSettings,
+)
 
 _SECRET_TAIL = "Zq9-SECRET-TAIL-7x"
 
@@ -204,10 +209,10 @@ def test_production_is_not_exempt() -> None:
     kwargs = {
         **VALID_SETTINGS_KWARGS,
         "ENVIRONMENT": "production",
-        "SECRET_KEY": PROD_VALID_KEY,
-        "ACCESS_SECRET_KEY": PROD_VALID_KEY,
-        "REFRESH_SECRET_KEY": PROD_VALID_KEY,
-        "EVENT_SIGNING_KEY": PROD_VALID_KEY,
+        "SECRET_KEY": PROD_KEYS["SECRET_KEY"],
+        "ACCESS_SECRET_KEY": PROD_KEYS["ACCESS_SECRET_KEY"],
+        "REFRESH_SECRET_KEY": PROD_KEYS["REFRESH_SECRET_KEY"],
+        "EVENT_SIGNING_KEY": PROD_KEYS["EVENT_SIGNING_KEY"],
         "TOKEN_ISSUER": "changethis",
     }
     with pytest.raises(ValidationError, match="in TOKEN_ISSUER"):

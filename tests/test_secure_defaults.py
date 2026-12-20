@@ -150,7 +150,9 @@ def test_event_signing_enabled_requires_key(tmp_path) -> None:
 
 def test_event_signing_weak_key_rejected(tmp_path) -> None:
     kwargs = _secure_kwargs(tmp_path, EVENT_SIGNING_KEY="short")
-    with pytest.raises(Exception, match="EVENT_SIGNING_KEY must be a valid secret key"):
+    with pytest.raises(
+        Exception, match=r"EVENT_SIGNING_KEY\s+Value error, must be a valid secret key"
+    ):
         IsolatedSettings(**kwargs)
 
 

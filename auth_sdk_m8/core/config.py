@@ -20,15 +20,15 @@ Usage::
     settings = Settings()
 """
 
+import re
 from collections.abc import Mapping
 from os import getenv
 from pathlib import Path
-from typing import Any, ClassVar, Dict, List, Literal, Optional, Tuple
+from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Tuple
 from urllib.parse import quote_plus
 
 from pydantic import (
     EmailStr,
-    Field,
     HttpUrl,
     PrivateAttr,
     SecretStr,
@@ -40,6 +40,24 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from auth_sdk_m8.core.config_health import check_config_health as check_config_health
 from auth_sdk_m8.core.placeholders import assert_no_placeholders
+from auth_sdk_m8.core.setting_classes import (
+    SECRET_CLASSES,
+    enum,
+    fields_of_class,
+    flag,
+    host,
+    identifier,
+    number,
+    path,
+    secret_material,
+    secret_password,
+    secret_transport,
+    structured_list,
+    structured_text,
+    text,
+    url,
+    url_needs_internal_http,
+)
 from auth_sdk_m8.schemas.shared import ValidationConstants
 
 # ── Secret providers ──────────────────────────────────────────────────────────
@@ -158,6 +176,53 @@ def parse_cors(value: str) -> List[str]:
     return origins
 
 
+# ── Field-class helpers (settings-validation SV-D2) ──────────────────────────
+
+_FailureMode = Annotated[Literal["fail_open", "fail_closed"], enum()]
+# A token claim (iss / aud): an http(s) URL or a plain name, no spaces, quotes,
+# shell or other metacharacters.
+_TOKEN_CLAIM_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:/-]*"  # nosec B105 - a regex, not a secret
+_EMAIL_PATTERN = r"[^\s@]+@[^\s@]+"
+_SENTRY_DSN_PATTERN = (
+    r"https?://[A-Za-z0-9]+@[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9/._-]+"
+)
+_URI_SCHEME = re.compile(r"[a-z][a-z0-9+.-]{0,31}://")
+_URI_SCHEME_RULE = "a URI scheme followed by :// (for example chrome-extension://)"
+_REDIRECT_PREFIX = re.compile(r"[a-z][a-z0-9+.-]{0,31}://[^\s#]{1,512}")
+_REDIRECT_PREFIX_RULE = "a scheme:// prefix with no whitespace or #"
+_ALLOWED_HOST_RULE = "a host name, '*' or '*.' followed by a host name"
+
+
+def _token_claim() -> Any:
+    return identifier(
+        _TOKEN_CLAIM_PATTERN, "token claim", max_length=255, optional=True
+    )
+
+
+def _email(optional: bool = False) -> Any:
+    return identifier(_EMAIL_PATTERN, "email", max_length=254, optional=optional)
+
+
+def _is_uri_scheme(item: str) -> bool:
+    return bool(_URI_SCHEME.fullmatch(item))
+
+
+def _is_redirect_prefix(item: str) -> bool:
+    return bool(_REDIRECT_PREFIX.fullmatch(item))
+
+
+def _is_allowed_host(item: str) -> bool:
+    if item == "*":
+        return True
+    name = item[2:] if item.startswith("*.") else item
+    return bool(ValidationConstants.HOST_REGEX.match(name))
+
+
+def _is_cors_origin(item: str) -> bool:
+    origin = item.rstrip("/")
+    return not origin or bool(ValidationConstants.HTTP_HOST_REGEX.match(origin))
+
+
 REQUIRE_UPDATE_FIELDS: List[str] = [
     "ACCESS_SECRET_KEY",
     "DB_PASSWORD",
@@ -237,16 +302,27 @@ class CommonSettings(BaseSettings):
         "STACK_NAME",
         "FRONTEND_HOST",
     ]
+    # Kept for compatibility (the issuer's debug dump redacts secret_fields).
+    # They must equal the classification (SV-F2): secret_fields every
+    # secret-class field, passwords the secret.password ones and secret_keys
+    # the secret.transport ones. A subclass that adds a secret extends them.
     secret_fields: ClassVar[List[str]] = [
+        "SECRET_KEY",
         "ACCESS_SECRET_KEY",
         "REFRESH_SECRET_KEY",
+        "REFRESH_SECRET_KEY_OLD",
+        "EVENT_SIGNING_KEY",
+        "SENTRY_DSN",
         "DB_PASSWORD",
         "REDIS_PASSWORD",
     ]
     passwords: ClassVar[List[str]] = ["DB_PASSWORD", "REDIS_PASSWORD"]
     secret_keys: ClassVar[List[str]] = [
+        "SECRET_KEY",
         "ACCESS_SECRET_KEY",
         "REFRESH_SECRET_KEY",
+        "REFRESH_SECRET_KEY_OLD",
+        "EVENT_SIGNING_KEY",
     ]
     # Published dev/test keys from this repo's own examples and test suite.
     # Any of these appearing in a production config is a copy-paste mistake.
@@ -255,34 +331,49 @@ class CommonSettings(BaseSettings):
             # conftest.py VALID_KEY / WRONG_KEY (public in git, pass SECRET_KEY_REGEX)
             "Abcdef-1234_XYZ-abcdef-ghijkl-mnopqr-stuvwx",
             "Zyxwvu-9876_ABC-zyxwvu-tsrqpo-nmlkji-hgfedc",
+            # conftest.py DEV_REFRESH_KEY / DEV_EVENT_KEY (distinct per SV-S3)
+            "Devref-2345_RFK-devref-abcdef-ghijkl-mnopqr",
+            "Devevt-3456_EVK-devevt-abcdef-ghijkl-mnopqr",
         }
     )
 
     # ── Core ──────────────────────────────────────────────────────────────────
-    DOMAIN: str = Field(..., pattern=ValidationConstants.HOST_REGEX.pattern)
-    ENVIRONMENT: Literal["local", "development", "staging", "production"]
-    API_PREFIX: str = Field(..., pattern=ValidationConstants.URL_PATH_STR_REGEX.pattern)
-    SET_OPEN_API: bool = True
-    SET_DOCS: bool = True
-    SET_REDOC: bool = True
+    DOMAIN: Annotated[str, host()]
+    ENVIRONMENT: Annotated[
+        Literal["local", "development", "staging", "production"], enum()
+    ]
+    API_PREFIX: Annotated[
+        str, identifier(ValidationConstants.URL_PATH_STR_REGEX.pattern, "URL path")
+    ]
+    SET_OPEN_API: Annotated[bool, flag()] = True
+    SET_DOCS: Annotated[bool, flag()] = True
+    SET_REDOC: Annotated[bool, flag()] = True
     # Explicit opt-in to serve docs endpoints in production (ENVIRONMENT==
     # "production" or STRICT_PRODUCTION_MODE).  Default False (secure-by-default);
     # set True for public/open-source APIs that intentionally publish live docs.
-    SERVE_DOCS_IN_PRODUCTION: bool = False
-    PROJECT_NAME: str = Field(..., pattern=ValidationConstants.KEY_REGEX.pattern)
-    STACK_NAME: str = Field(..., pattern=ValidationConstants.SLUG_REGEX.pattern)
+    SERVE_DOCS_IN_PRODUCTION: Annotated[bool, flag()] = False
+    PROJECT_NAME: Annotated[
+        str, identifier(ValidationConstants.KEY_REGEX.pattern, "project name")
+    ]
+    STACK_NAME: Annotated[
+        str, identifier(ValidationConstants.SLUG_REGEX.pattern, "stack name")
+    ]
 
     # ── CORS / Frontend ───────────────────────────────────────────────────────
-    BACKEND_HOST: HttpUrl
-    FRONTEND_HOST: HttpUrl
-    BACKEND_CORS_ORIGINS: str
+    BACKEND_HOST: Annotated[HttpUrl, url()]
+    FRONTEND_HOST: Annotated[HttpUrl, url()]
+    BACKEND_CORS_ORIGINS: Annotated[
+        str, structured_text(_is_cors_origin, "an http(s) origin")
+    ]
 
     # ── OAuth redirect policy ─────────────────────────────────────────────────
     # URI schemes accepted as redirect_target at /google-api/login-url/.
     # Default: chrome-extension:// only. Comma-separated for multiple clients.
     # Web schemes (http://, https://) must be explicitly listed and paired with
     # OAUTH_ALLOWED_REDIRECT_PREFIXES by the auth service before use.
-    OAUTH_ALLOWED_REDIRECT_SCHEMES: List[str] = ["chrome-extension://"]
+    OAUTH_ALLOWED_REDIRECT_SCHEMES: Annotated[
+        List[str], structured_list(_is_uri_scheme, _URI_SCHEME_RULE)
+    ] = ["chrome-extension://"]
 
     @field_validator("OAUTH_ALLOWED_REDIRECT_SCHEMES", mode="before")
     @classmethod
@@ -295,7 +386,9 @@ class CommonSettings(BaseSettings):
     # Optional: restrict to known extension IDs (empty = open public-client model).
     # Set to chrome-extension://abc123.../ to pin specific extensions.
     # See README: redirect URI is a delivery channel, not an identity binding mechanism.
-    OAUTH_ALLOWED_REDIRECT_PREFIXES: List[str] = []
+    OAUTH_ALLOWED_REDIRECT_PREFIXES: Annotated[
+        List[str], structured_list(_is_redirect_prefix, _REDIRECT_PREFIX_RULE)
+    ] = []
 
     @field_validator("OAUTH_ALLOWED_REDIRECT_PREFIXES", mode="before")
     @classmethod
@@ -309,7 +402,9 @@ class CommonSettings(BaseSettings):
     # Extension sends Origin: chrome-extension://{id}. Standard CORSMiddleware
     # only matches exact origins — this enables scheme-level matching via regex.
     # Only chrome-extension:// is supported; custom schemes require custom impl.
-    CORS_ALLOWED_ORIGIN_SCHEMES: List[str] = []
+    CORS_ALLOWED_ORIGIN_SCHEMES: Annotated[
+        List[str], structured_list(_is_uri_scheme, _URI_SCHEME_RULE)
+    ] = []
 
     # ── Trusted hosts ─────────────────────────────────────────────────────────
     # Allowlist of Host header values accepted by Starlette's
@@ -317,7 +412,9 @@ class CommonSettings(BaseSettings):
     # must set this in production.  Comma-separated when sourced from env.
     # Examples: "example.com,www.example.com" (prod), "localhost" (local),
     # "testserver" (test client).
-    ALLOWED_HOSTS: Optional[List[str]] = None
+    ALLOWED_HOSTS: Annotated[
+        Optional[List[str]], structured_list(_is_allowed_host, _ALLOWED_HOST_RULE)
+    ] = None
 
     @field_validator("ALLOWED_HOSTS", mode="before")
     @classmethod
@@ -359,15 +456,17 @@ class CommonSettings(BaseSettings):
 
     # ── Security / Tokens ─────────────────────────────────────────────────────
     # Deprecated: no longer used for token signing. Kept for backward compat.
-    SECRET_KEY: Optional[SecretStr] = None
+    SECRET_KEY: Annotated[Optional[SecretStr], secret_transport(optional=True)] = None
     # HS256: set ACCESS_SECRET_KEY (symmetric).
     # RS256/ES256: provide key files via ACCESS_PRIVATE_KEY_FILE / ACCESS_PUBLIC_KEY_FILE
     # (Docker/K8s volume mount) or ACCESS_PUBLIC_KEY_FILE + JWKS_URI for consumers.
-    ACCESS_SECRET_KEY: Optional[SecretStr] = None
+    ACCESS_SECRET_KEY: Annotated[
+        Optional[SecretStr], secret_transport(optional=True)
+    ] = None
     # File paths — the only supported way to supply RSA/EC key material.
     # Mount ./keys:/opt/keys:ro and set these to the container paths.
-    ACCESS_PRIVATE_KEY_FILE: Optional[str] = None
-    ACCESS_PUBLIC_KEY_FILE: Optional[str] = None
+    ACCESS_PRIVATE_KEY_FILE: Annotated[Optional[str], path(optional=True)] = None
+    ACCESS_PUBLIC_KEY_FILE: Annotated[Optional[str], path(optional=True)] = None
     # Internal — populated by _load_pem_files from the *_FILE paths above.
     # Not settable via environment variable.
     _access_private_key: Optional[SecretStr] = PrivateAttr(default=None)
@@ -383,20 +482,30 @@ class CommonSettings(BaseSettings):
         """RSA/EC public key loaded from ACCESS_PUBLIC_KEY_FILE."""
         return self._access_public_key
 
-    REFRESH_SECRET_KEY: SecretStr  # Always HS256 (internal)
-    REFRESH_SECRET_KEY_OLD: Optional[SecretStr] = None  # Set during key rotation
+    # Always HS256 (internal).
+    REFRESH_SECRET_KEY: Annotated[SecretStr, secret_transport()]
+    # Set during key rotation.
+    REFRESH_SECRET_KEY_OLD: Annotated[
+        Optional[SecretStr], secret_transport(optional=True)
+    ] = None
     # SECURE-BY-DEFAULT (BREAKING in 1.0.0): the default access-token algorithm
     # is RS256 (asymmetric / JWKS).  HS256 (shared secret) is still fully
     # supported but must be opted into explicitly by setting
     # ACCESS_TOKEN_ALGORITHM=HS256 and providing ACCESS_SECRET_KEY.  Refresh
     # tokens are internal and remain HS256 always.
-    ACCESS_TOKEN_ALGORITHM: str = "RS256"
-    REFRESH_TOKEN_ALGORITHM: str = "HS256"
+    # The closed set is what security/factory.py implements; never "none".
+    ACCESS_TOKEN_ALGORITHM: Annotated[Literal["HS256", "RS256", "ES256"], enum()] = (
+        "RS256"
+    )
+    # A closed set of one, enforced by _enforce_refresh_algorithm.
+    REFRESH_TOKEN_ALGORITHM: Annotated[str, enum()] = "HS256"
     # Controls session persistence and JTI blacklisting strategy:
     #   stateless — pure JWT, no Redis or DB session required
     #   hybrid    — access tokens are stateless; refresh JTIs tracked in Redis
     #   stateful  — full Redis blacklist + DB session (default, current behaviour)
-    TOKEN_MODE: Literal["stateless", "stateful", "hybrid"] = "stateful"
+    TOKEN_MODE: Annotated[Literal["stateless", "stateful", "hybrid"], enum()] = (
+        "stateful"
+    )
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -425,16 +534,16 @@ class CommonSettings(BaseSettings):
         """
         return self.AUTH_SERVICE_ROLE == "issuer" and not self.is_stateless
 
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    REFRESH_TOKEN_EXPIRE_MINUTES: int = 120
-    REFRESH_TOKEN_COOKIE_EXPIRE_SECONDS: int = 3600
+    ACCESS_TOKEN_EXPIRE_MINUTES: Annotated[int, number(1, 1440)] = 30
+    REFRESH_TOKEN_EXPIRE_MINUTES: Annotated[int, number(1, 525600)] = 120
+    REFRESH_TOKEN_COOKIE_EXPIRE_SECONDS: Annotated[int, number(1, 31536000)] = 3600
     # When set, issued tokens embed this as the `iss` claim and validation
     # enforces a match.  Both services must agree on this value.
-    TOKEN_ISSUER: Optional[str] = None
+    TOKEN_ISSUER: Annotated[Optional[str], _token_claim()] = None
     # When set, issued tokens embed this as the `aud` claim.  Set to the
     # consuming service's URL so tokens issued for a different audience are
     # rejected.  Both services must agree on this value.
-    TOKEN_AUDIENCE: Optional[str] = None
+    TOKEN_AUDIENCE: Annotated[Optional[str], _token_claim()] = None
     # SECURE-BY-DEFAULT (BREAKING in 1.0.0): strict access-token validation is
     # ON by default.  The SDK's validation wiring (build_access_validator)
     # enforces both `iss` and `aud` binding, and startup REQUIRES TOKEN_ISSUER
@@ -442,37 +551,39 @@ class CommonSettings(BaseSettings):
     # single-service / dev deployments that do not need cross-service token
     # boundaries by setting TOKEN_STRICT_VALIDATION=false — validation then
     # falls back to the permissive profile (iss/aud enforced only when set).
-    TOKEN_STRICT_VALIDATION: bool = True
+    TOKEN_STRICT_VALIDATION: Annotated[bool, flag()] = True
     # RS256/ES256 only — key ID embedded in the JWT `kid` header and served
     # in /.well-known/jwks.json.  If unset the auth service derives a stable
     # fingerprint from the public key.  Consumer services do not need to set
     # this; they receive it via the JWKS document.
-    ACCESS_KEY_ID: Optional[str] = None
+    ACCESS_KEY_ID: Annotated[
+        Optional[str], identifier(r"[A-Za-z0-9._-]+", "key id", optional=True)
+    ] = None
     # Consumer services: full URL of the auth service JWKS endpoint.
     # When set, build_access_validator() uses JwksKeyResolver instead of a
     # static public key — enabling zero-downtime key rotation.
     # Example: "https://auth.example.com/user/.well-known/jwks.json"
-    JWKS_URI: Optional[str] = None
-    JWKS_CACHE_TTL_SECONDS: int = 300
+    JWKS_URI: Annotated[Optional[str], url(optional=True)] = None
+    JWKS_CACHE_TTL_SECONDS: Annotated[int, number(1, 86400)] = 300
     # Declares whether this process issues tokens (signs and serves JWKS) or
     # only validates tokens from another issuer.  Drives role-aware enforcement
     # in check_config_health(): consumers must not hold private keys; issuers
     # with asymmetric algorithms must hold a private key.
-    AUTH_SERVICE_ROLE: Literal["issuer", "consumer"] = "issuer"
+    AUTH_SERVICE_ROLE: Annotated[Literal["issuer", "consumer"], enum()] = "issuer"
 
     # When true, warnings that indicate production security risks become fatal
     # errors, aborting startup.  Recommended for staging/production CI gates.
-    STRICT_PRODUCTION_MODE: bool = False
+    STRICT_PRODUCTION_MODE: Annotated[bool, flag()] = False
     # Break-glass flag: allow plain http:// on inter-service URL fields (JWKS_URI,
     # INTROSPECTION_URL) even in staging/production.  Intended only for trusted
     # single-host Docker deployments where all traffic stays on a private bridge
     # network.  Defaults False: http:// URLs warn in prod and are fatal under
     # STRICT unless this opt-in is set; setting it opts the runtime health check
     # out of the http:// warning.  Ignored in local/dev (http:// always allowed).
-    ALLOW_INTERNAL_HTTP: bool = False
+    ALLOW_INTERNAL_HTTP: Annotated[bool, flag()] = False
     # Controls the Secure flag on session cookies (Starlette SessionMiddleware
     # https_only parameter).  Defaults True; only set False in local/dev.
-    SESSION_COOKIE_SECURE: bool = True
+    SESSION_COOKIE_SECURE: Annotated[bool, flag()] = True
 
     # ── Response security headers (tiered) ─────────────────────────────────────
     # Wired by auth_sdk_m8.security.headers.add_security_headers_middleware
@@ -486,24 +597,28 @@ class CommonSettings(BaseSettings):
     #      are NEVER inferred from the production gate and NEVER emitted when
     #      ENVIRONMENT=="local" even if opted in.
     # Set SECURITY_HEADERS_ENABLED=false to suppress the whole layer.
-    SECURITY_HEADERS_ENABLED: bool = True
+    SECURITY_HEADERS_ENABLED: Annotated[bool, flag()] = True
     # HSTS — express opt-in. Browser-persisted: enabling it on a host reached over
     # plain HTTP (or on localhost) poisons the HTTPS cache for HSTS_MAX_AGE
     # seconds. Only enable behind a TLS-terminating proxy. Never emitted locally.
-    HSTS_ENABLED: bool = False
+    HSTS_ENABLED: Annotated[bool, flag()] = False
     # HSTS max-age in seconds (0 also disables the header). Only applies when
     # HSTS_ENABLED is True.
-    HSTS_MAX_AGE: int = 31536000  # 1 year
-    HSTS_INCLUDE_SUBDOMAINS: bool = True
+    HSTS_MAX_AGE: Annotated[int, number(0, 63072000)] = 31536000  # 1 year
+    HSTS_INCLUDE_SUBDOMAINS: Annotated[bool, flag()] = True
     # CSP — express opt-in. Can silently break pages/tooling, so off by default.
-    CONTENT_SECURITY_POLICY_ENABLED: bool = False
+    CONTENT_SECURITY_POLICY_ENABLED: Annotated[bool, flag()] = False
     # Content-Security-Policy value used when CONTENT_SECURITY_POLICY_ENABLED is
     # True. None → a tight default suitable for a JSON API (`default-src 'none';
     # frame-ancestors 'none'; base-uri 'none'; form-action 'none'`). Override for
     # services that serve HTML.
-    CONTENT_SECURITY_POLICY: Optional[str] = None
-    REFERRER_POLICY: str = "strict-origin-when-cross-origin"
-    PERMISSIONS_POLICY: str = (
+    CONTENT_SECURITY_POLICY: Annotated[
+        Optional[str], text(4096, "header", optional=True)
+    ] = None
+    REFERRER_POLICY: Annotated[str, text(256, "header")] = (
+        "strict-origin-when-cross-origin"
+    )
+    PERMISSIONS_POLICY: Annotated[str, text(4096, "header")] = (
         "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
         "magnetometer=(), microphone=(), payment=(), usb=()"
     )
@@ -521,24 +636,45 @@ class CommonSettings(BaseSettings):
     #     consumers accept BOTH signed and unsigned messages (still rejecting
     #     forged signatures) so a mixed fleet can migrate.  Default False
     #     (signed-required); flip back to False once every publisher signs.
-    EVENT_SIGNING_ENABLED: bool = True
-    EVENT_SIGNING_KEY: Optional[SecretStr] = None
-    EVENT_SIGNING_ACCEPT_UNSIGNED: bool = False
+    EVENT_SIGNING_ENABLED: Annotated[bool, flag()] = True
+    EVENT_SIGNING_KEY: Annotated[
+        Optional[SecretStr], secret_transport(optional=True)
+    ] = None
+    EVENT_SIGNING_ACCEPT_UNSIGNED: Annotated[bool, flag()] = False
 
-    SENTRY_DSN: Optional[HttpUrl] = None
+    # A Sentry DSN carries its key as userinfo, so it is secret material, not
+    # a url-class field.
+    SENTRY_DSN: Annotated[
+        Optional[SecretStr],
+        secret_material(
+            _SENTRY_DSN_PATTERN,
+            "a Sentry DSN, http(s)://key@host/project",
+            optional=True,
+        ),
+    ] = None
     # "Mariadb" and "Mysql" share the mysql+pymysql driver family but are
     # distinct declared/verified server dialects — never conflate them
     # (supported database contract, workspace plan Â§4.6).
-    SELECTED_DB: Literal["Mysql", "Mariadb", "Postgres"] = "Mysql"
+    SELECTED_DB: Annotated[Literal["Mysql", "Mariadb", "Postgres"], enum()] = "Mysql"
 
     # ── Database ─────────────────────────────────────────────────────────────
-    DB_ENGINE: str = "InnoDB"
-    DB_CHARSET: str = "utf8mb4"
-    DB_HOST: str = Field(..., pattern=ValidationConstants.HOST_REGEX.pattern)
-    DB_PORT: int = Field(..., ge=1, le=65535)
-    DB_DATABASE: str = Field(..., pattern=ValidationConstants.KEY_REGEX.pattern)
-    DB_USER: str = Field(..., pattern=ValidationConstants.KEY_REGEX.pattern)
-    DB_PASSWORD: SecretStr
+    DB_ENGINE: Annotated[Literal["InnoDB"], enum()] = "InnoDB"
+    DB_CHARSET: Annotated[Literal["utf8mb4"], enum()] = "utf8mb4"
+    DB_HOST: Annotated[str, host()]
+    DB_PORT: Annotated[int, number(1, 65535)]
+    DB_DATABASE: Annotated[
+        str,
+        identifier(
+            ValidationConstants.KEY_REGEX.pattern, "database name", max_length=64
+        ),
+    ]
+    DB_USER: Annotated[
+        str,
+        identifier(
+            ValidationConstants.KEY_REGEX.pattern, "database user", max_length=63
+        ),
+    ]
+    DB_PASSWORD: Annotated[SecretStr, secret_password()]
 
     @staticmethod
     def _validate_password(field_name: str, secret: SecretStr) -> SecretStr:
@@ -567,34 +703,40 @@ class CommonSettings(BaseSettings):
     # ── Redis ─────────────────────────────────────────────────────────────────
     # Optional for consumer services — only issuers in hybrid/stateful mode
     # need local Redis.  Validated by _enforce_redis_for_issuers.
-    REDIS_HOST: Optional[str] = Field(
-        default=None, pattern=ValidationConstants.HOST_REGEX.pattern
+    REDIS_HOST: Annotated[Optional[str], host(optional=True)] = None
+    REDIS_PORT: Annotated[Optional[int], number(1, 65535)] = None
+    REDIS_USER: Annotated[
+        Optional[str],
+        identifier(
+            ValidationConstants.KEY_REGEX.pattern,
+            "Redis user",
+            max_length=64,
+            optional=True,
+        ),
+    ] = None
+    REDIS_PASSWORD: Annotated[Optional[SecretStr], secret_password(optional=True)] = (
+        None
     )
-    REDIS_PORT: Optional[int] = None
-    REDIS_USER: Optional[str] = Field(
-        default=None, pattern=ValidationConstants.KEY_REGEX.pattern
-    )
-    REDIS_PASSWORD: Optional[SecretStr] = None
-    REDIS_SSL: bool = False
-    REDIS_SSL_CA: Optional[str] = None
-    REDIS_SSL_CERT: Optional[str] = None
-    REDIS_SSL_KEY: Optional[str] = None
+    REDIS_SSL: Annotated[bool, flag()] = False
+    REDIS_SSL_CA: Annotated[Optional[str], path(optional=True)] = None
+    REDIS_SSL_CERT: Annotated[Optional[str], path(optional=True)] = None
+    REDIS_SSL_KEY: Annotated[Optional[str], path(optional=True)] = None
 
     # ── Rate limiting ─────────────────────────────────────────────────────────
-    LOGIN_RATE_LIMIT_REQUESTS: int = Field(5, ge=1, le=1000)
-    LOGIN_RATE_LIMIT_WINDOW_MINUTES: int = Field(15, ge=1, le=1440)
-    REFRESH_RATE_LIMIT_REQUESTS: int = Field(10, ge=1, le=1000)
-    REFRESH_RATE_LIMIT_WINDOW_MINUTES: int = Field(5, ge=1, le=1440)
+    LOGIN_RATE_LIMIT_REQUESTS: Annotated[int, number(1, 1000)] = 5
+    LOGIN_RATE_LIMIT_WINDOW_MINUTES: Annotated[int, number(1, 1440)] = 15
+    REFRESH_RATE_LIMIT_REQUESTS: Annotated[int, number(1, 1000)] = 10
+    REFRESH_RATE_LIMIT_WINDOW_MINUTES: Annotated[int, number(1, 1440)] = 5
 
     # ── Auth degradation policy ───────────────────────────────────────────────
     # Controls service behaviour when Redis is unavailable for each security
     # control.  fail_open: allow through.  fail_closed: return 503.
     # AUTH_STRICT_MODE=true overrides all per-control modes to fail_closed.
-    AUTH_STRICT_MODE: bool = False
-    REFRESH_VALIDATION_FAILURE_MODE: Literal["fail_open", "fail_closed"] = "fail_closed"
-    SESSION_WRITE_FAILURE_MODE: Literal["fail_open", "fail_closed"] = "fail_closed"
-    RATE_LIMIT_FAILURE_MODE: Literal["fail_open", "fail_closed"] = "fail_open"
-    ACCESS_REVOCATION_FAILURE_MODE: Literal["fail_open", "fail_closed"] = "fail_closed"
+    AUTH_STRICT_MODE: Annotated[bool, flag()] = False
+    REFRESH_VALIDATION_FAILURE_MODE: _FailureMode = "fail_closed"
+    SESSION_WRITE_FAILURE_MODE: _FailureMode = "fail_closed"
+    RATE_LIMIT_FAILURE_MODE: _FailureMode = "fail_open"
+    ACCESS_REVOCATION_FAILURE_MODE: _FailureMode = "fail_closed"
 
     def effective_failure_mode(
         self,
@@ -613,11 +755,11 @@ class CommonSettings(BaseSettings):
         }[control]
 
     # ── Email (optional) ──────────────────────────────────────────────────────
-    SMTP_HOST: Optional[str] = None
-    SMTP_PORT: int = 587
-    EMAILS_FROM_EMAIL: Optional[EmailStr] = None
-    EMAILS_FROM_NAME: Optional[str] = None
-    EMAIL_TEST_USER: EmailStr = "test@example.com"
+    SMTP_HOST: Annotated[Optional[str], host(optional=True)] = None
+    SMTP_PORT: Annotated[int, number(1, 65535)] = 587
+    EMAILS_FROM_EMAIL: Annotated[Optional[EmailStr], _email(optional=True)] = None
+    EMAILS_FROM_NAME: Annotated[Optional[str], text(128, optional=True)] = None
+    EMAIL_TEST_USER: Annotated[EmailStr, _email()] = "test@example.com"
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -677,6 +819,51 @@ class CommonSettings(BaseSettings):
         assert_no_placeholders(
             {name: getattr(self, name) for name in type(self).model_fields}
         )
+        return self
+
+    @model_validator(mode="after")
+    def _enforce_plain_http_hosts(self) -> "CommonSettings":
+        """Refuse plain http:// to a dotted host on any url-class field (SV-Q5).
+
+        Plain http is accepted for a single-label service name, localhost,
+        *.localhost or a loopback address. Any other host needs https, or the
+        explicit ALLOW_INTERNAL_HTTP escape hatch, in every environment.
+        """
+        if self.ALLOW_INTERNAL_HTTP:
+            return self
+        offending = [
+            name
+            for name in fields_of_class(type(self), "url")
+            if (value := getattr(self, name, None)) is not None
+            and url_needs_internal_http(value)
+        ]
+        if offending:
+            raise ValueError(
+                f"{', '.join(offending)} use plain http:// to a dotted host. Use "
+                "https://, a single-label service name or localhost, or set "
+                "ALLOW_INTERNAL_HTTP=true for a trusted internal network."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _enforce_distinct_secrets(self) -> "CommonSettings":
+        """Every secret-class value of a service is distinct (SV-S3, SV-D4)."""
+        seen: Dict[str, str] = {}
+        reused: List[str] = []
+        for name in fields_of_class(type(self), *SECRET_CLASSES):
+            value = getattr(self, name, None)
+            if value is None:
+                continue
+            raw = value.get_secret_value()
+            if raw in seen:
+                reused.append(f"{seen[raw]} and {name}")
+            else:
+                seen[raw] = name
+        if reused:
+            raise ValueError(
+                f"Secret values must be distinct; reused by {'; '.join(reused)}. "
+                "Generate a separate value for each."
+            )
         return self
 
     @model_validator(mode="after")
@@ -782,19 +969,15 @@ class CommonSettings(BaseSettings):
         """
         if not self.EVENT_SIGNING_ENABLED:
             return self
-        if self.EVENT_SIGNING_KEY is None or not (
-            self.EVENT_SIGNING_KEY.get_secret_value().strip()
-        ):
+        # A blank key reads as unset, and its strength is the field's
+        # secret.transport class.
+        if self.EVENT_SIGNING_KEY is None:
             raise ValueError(
                 "EVENT_SIGNING_ENABLED=true requires EVENT_SIGNING_KEY to be "
                 "set so event-bus payloads can be HMAC-signed. Set a strong "
                 "EVENT_SIGNING_KEY, or set EVENT_SIGNING_ENABLED=false to "
                 "disable event signing."
             )
-        if not ValidationConstants.SECRET_KEY_REGEX.match(
-            self.EVENT_SIGNING_KEY.get_secret_value().strip()
-        ):
-            raise ValueError("EVENT_SIGNING_KEY must be a valid secret key.")
         return self
 
     @model_validator(mode="after")

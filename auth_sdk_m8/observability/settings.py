@@ -1,6 +1,18 @@
 """Pydantic-settings mixin that adds METRICS_ENABLED and METRICS_GROUPS fields."""
 
+from typing import Annotated
+
 from pydantic import BaseModel
+
+from auth_sdk_m8.core.setting_classes import flag, structured_text
+
+_METRICS_GROUP_NAMES = frozenset(
+    {"all", "traffic", "performance", "reliability", "health", "auth"}
+)
+
+
+def _is_metrics_group(item: str) -> bool:
+    return item.lower() in _METRICS_GROUP_NAMES
 
 
 class ObservabilitySettingsMixin(BaseModel):
@@ -21,8 +33,14 @@ class ObservabilitySettingsMixin(BaseModel):
     """
 
     # Observability — Prometheus metrics (disabled by default for zero overhead)
-    METRICS_ENABLED: bool = False
+    METRICS_ENABLED: Annotated[bool, flag()] = False
     # Comma-separated groups to enable. Valid values:
     #   all, traffic, performance, reliability, health, auth
     # Examples: "all"  |  "traffic,performance"  |  "auth,health"
-    METRICS_GROUPS: str = "all"
+    METRICS_GROUPS: Annotated[
+        str,
+        structured_text(
+            _is_metrics_group,
+            "a metrics group: all, traffic, performance, reliability, health or auth",
+        ),
+    ] = "all"
