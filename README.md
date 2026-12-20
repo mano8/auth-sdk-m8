@@ -772,8 +772,10 @@ settings class in its test suite:
 ```python
 from auth_sdk_m8.testing.settings_audit import assert_settings_audit
 
+
 def test_settings_audit() -> None:
-    assert_settings_audit(Settings, VALID_SETTINGS_KWARGS)  # kwargs that build a valid instance
+    # VALID_SETTINGS_KWARGS: keyword arguments that build a valid instance.
+    assert_settings_audit(Settings, VALID_SETTINGS_KWARGS)
 ```
 
 It fails on: a field with no class or several (`classification`); a secret-class field that is
