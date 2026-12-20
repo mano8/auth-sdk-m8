@@ -356,6 +356,52 @@ def _check_event_signing_config(
     return fatal, warnings
 
 
+# Each Redis-backed control and the setting that chooses its failure mode.
+# RATE_LIMIT_FAILURE_MODE is the only one that defaults to fail_open.
+_DEGRADATION_CONTROLS: dict[str, str] = {
+    "rate_limit": "RATE_LIMIT_FAILURE_MODE",
+    "refresh_validation": "REFRESH_VALIDATION_FAILURE_MODE",
+    "session_write": "SESSION_WRITE_FAILURE_MODE",
+    "access_revocation": "ACCESS_REVOCATION_FAILURE_MODE",
+}
+
+
+def _check_degradation_config(
+    settings: _SettingsProto,
+    environment: str,
+    strict: bool,
+) -> tuple[list[str], list[str]]:
+    """Gate an effective fail_open degradation in production or strict mode.
+
+    Rules:
+    - Settings without ``effective_failure_mode`` → no-op (backward-compatible).
+    - local/dev + not strict → no-op.
+    - an effective fail_open control + strict → fatal.
+    - an effective fail_open control + production → warning.
+
+    The effective mode already honours AUTH_STRICT_MODE, so only an explicit
+    AUTH_STRICT_MODE=false can leave a control open here.  The message names
+    each open control's setting (RATE_LIMIT_FAILURE_MODE first) and no values.
+    """
+    effective = getattr(settings, "effective_failure_mode", None)
+    if not callable(effective) or not (strict or environment == "production"):
+        return [], []
+    open_keys = [
+        key
+        for control, key in _DEGRADATION_CONTROLS.items()
+        if effective(control) == "fail_open"
+    ]
+    if not open_keys:
+        return [], []
+    msg = (
+        f"CONFIG: AUTH_STRICT_MODE=false leaves {', '.join(open_keys)} at "
+        f"fail_open in ENVIRONMENT={environment!r} — each such control lets "
+        "requests through unchecked while Redis is unavailable. Set it to "
+        "fail_closed, or unset AUTH_STRICT_MODE so it follows the production gate."
+    )
+    return ([msg], []) if strict else ([], [msg])
+
+
 def _check_rate_limit_config(settings: _SettingsProto) -> list[str]:
     warnings: list[str] = []
     for control, threshold in _RATE_LIMIT_WARNING_RPM.items():
@@ -405,6 +451,7 @@ def check_config_health(
     - JWKS_URI / INTROSPECTION_URL using http:// in prod/strict (warning/fatal)
     - EVENT_SIGNING_ENABLED=false (warning / fatal under STRICT)
     - EVENT_SIGNING_ACCEPT_UNSIGNED=true in production or strict (warning / fatal)
+    - an effective fail_open degradation mode in production (warning) or strict (fatal)
     """
     strict: bool = getattr(settings, "STRICT_PRODUCTION_MODE", False)
     algo = settings.ACCESS_TOKEN_ALGORITHM
@@ -427,6 +474,7 @@ def check_config_health(
     f8, w8 = _check_allowed_hosts_config(settings, environment, strict)
     f9, w9 = _check_internal_url_config(settings, environment, strict)
     f10, w10 = _check_event_signing_config(settings, environment, strict)
+    f11, w11 = _check_degradation_config(settings, environment, strict)
 
     warnings: list[str] = []
     warnings.extend(w1)
@@ -437,7 +485,8 @@ def check_config_health(
     warnings.extend(w8)
     warnings.extend(w9)
     warnings.extend(w10)
-    fatal_errors = f1 + f2 + f3 + f4 + f5 + f7 + f8 + f9 + f10
+    warnings.extend(w11)
+    fatal_errors = f1 + f2 + f3 + f4 + f5 + f7 + f8 + f9 + f10 + f11
 
     for warning in warnings:
         logger.warning(warning)

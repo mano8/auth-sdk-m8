@@ -74,6 +74,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
   passes it from the same rule `check_config_health` applies to internal
   URLs, now exported as `config_health.internal_http_allowed`: `http` is
   allowed in `local` and `development`, or with `ALLOW_INTERNAL_HTTP=true`.
+- **`check_config_health` reports an effective `fail_open` degradation
+  mode.** With `STRICT_PRODUCTION_MODE=true` or `ENVIRONMENT=production`, a
+  Redis-backed control whose effective mode is `fail_open` lets requests
+  through unchecked while Redis is down. It is now fatal under
+  `STRICT_PRODUCTION_MODE` and a warning in production. The message names
+  each open control's setting, `RATE_LIMIT_FAILURE_MODE` first (the only
+  one that defaults to `fail_open`), and no values. Settings objects
+  without `effective_failure_mode` are not checked.
 
 ### Changed
 
@@ -84,6 +92,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
   trusted internal network, or use `https`. Code that constructs
   `JwksKeyResolver` directly with an `http://` URI must pass
   `allow_insecure=True`.
+- **Behaviour change: `AUTH_STRICT_MODE` follows the production gate when
+  it is not set.** Its default was a bare `false`. When the key is set
+  neither in the environment nor as an argument, it now resolves to
+  `ENVIRONMENT == "production" or STRICT_PRODUCTION_MODE`, before any
+  subclass validator runs. A production or strict deployment that relied on
+  the old default now fails closed on every Redis-backed control, so a
+  Redis outage returns 503 on rate-limited routes instead of letting them
+  through. To keep per-control modes, set `AUTH_STRICT_MODE=false`
+  explicitly; `check_config_health` then reports any control left
+  `fail_open`. `local`, `development` and `staging` without
+  `STRICT_PRODUCTION_MODE` are unchanged. The derived value stays out of
+  `model_fields_set`.
 
 ## [3.4.1] - 2026-12-15
 
