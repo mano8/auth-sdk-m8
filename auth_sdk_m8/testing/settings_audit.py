@@ -20,24 +20,32 @@ It reports:
   value;
 * ``vector`` (SV-S5): a malicious vector of a field's class that the class
   accepted;
-* ``echo`` (SV-S6): a refusal that repeats the refused value.
+* ``echo`` (SV-S6): a refusal that repeats the refused value;
+* ``environment`` (SV-Q4): a process-environment key refused or allowed
+  against its vector, for a class derived from ``CommonSettings``;
+* ``reserved-prefix`` (SV-Q4): a field that starts with one of the class's
+  ``RESERVED_ENV_PREFIXES``.
 
 The vector set is the packaged ``settings_vectors.json``
-(:func:`load_settings_vectors`). It is published, so a settings class outside
-the SDK can be tested against the same vectors.
+(:func:`load_settings_vectors`, :func:`load_environment_vectors`). It is
+published, so a settings class outside the SDK can be tested against the
+same vectors.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import typing
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any, Final
+from unittest import mock
 
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from auth_sdk_m8.core.env_keys import UNKNOWN_ENV_KEY_ERROR
 from auth_sdk_m8.core.setting_classes import (
     SECRET_CLASSES,
     SETTING_CLASSES,
@@ -51,6 +59,17 @@ SETTINGS_VECTORS_SCHEMA_VERSION: Final[str] = "1"
 
 _DATA_PACKAGE: Final[str] = "auth_sdk_m8.testing"
 _DATA_FILENAME: Final[str] = "settings_vectors.json"
+#: Start of the Vault-key refusal, as ``auth_sdk_m8.core.config`` raises it.
+#: Repeated here so the audit imports without the ``config`` extra.
+VAULT_SETTING_ERROR: Final[str] = "Invalid Vault setting"
+_ENV_EXPECTS: Final[tuple[str, ...]] = ("refused", "allowed", "file_source")
+_ENV_FORMS: Final[tuple[str, ...]] = (
+    "namespace",
+    "delete",
+    "transpose",
+    "suffix",
+    "file",
+)
 _LISTS: Final[dict[str, tuple[str, ...]]] = {
     "secret_fields": tuple(sorted(SECRET_CLASSES)),
     "secret_keys": ("secret.transport",),
@@ -68,6 +87,18 @@ class AuditFinding:
 
     def __str__(self) -> str:
         return f"[{self.check}] {self.field}: {self.detail}"
+
+
+@dataclass(frozen=True)
+class EnvironmentVector:
+    """A process-environment key: a literal ``key`` or a ``form`` of a field."""
+
+    id: str
+    key: str | None
+    form: str | None
+    value: str
+    expect: str
+    echo_check: bool
 
 
 @dataclass(frozen=True)
@@ -91,6 +122,17 @@ def _parse_vector(entry: Mapping[str, Any]) -> SettingsVector:
     return SettingsVector(str(entry["id"]), value, bool(entry["echo_check"]))
 
 
+def _payload(raw: str) -> Mapping[str, Any]:
+    payload: Mapping[str, Any] = json.loads(raw)
+    if payload.get("schema_version") != SETTINGS_VECTORS_SCHEMA_VERSION:
+        raise ValueError(
+            "unsupported settings vector schema version "
+            f"{payload.get('schema_version')!r}; expected "
+            f"{SETTINGS_VECTORS_SCHEMA_VERSION!r}"
+        )
+    return payload
+
+
 def parse_settings_vectors(raw: str) -> dict[str, list[SettingsVector]]:
     """Parse the vector file *raw* into vectors per class.
 
@@ -100,13 +142,7 @@ def parse_settings_vectors(raw: str) -> dict[str, list[SettingsVector]]:
         ValueError: The schema version is not supported, or a class is
             missing or unknown.
     """
-    payload = json.loads(raw)
-    if payload.get("schema_version") != SETTINGS_VECTORS_SCHEMA_VERSION:
-        raise ValueError(
-            "unsupported settings vector schema version "
-            f"{payload.get('schema_version')!r}; expected "
-            f"{SETTINGS_VECTORS_SCHEMA_VERSION!r}"
-        )
+    payload = _payload(raw)
     classes: Mapping[str, Any] = payload["classes"]
     if set(classes) != SETTING_CLASSES:
         raise ValueError("the vector file must list exactly the known setting classes")
@@ -121,6 +157,45 @@ def load_settings_vectors() -> dict[str, list[SettingsVector]]:
     """Load the packaged vector file (see :func:`parse_settings_vectors`)."""
     raw = resources.files(_DATA_PACKAGE).joinpath(_DATA_FILENAME).read_text("utf-8")
     return parse_settings_vectors(raw)
+
+
+def _parse_environment_vector(
+    entry: Mapping[str, Any], default: str
+) -> EnvironmentVector:
+    key, form = entry.get("key"), entry.get("form")
+    if (key is None) == (form is None) or form not in (None, *_ENV_FORMS):
+        raise ValueError(
+            f"environment vector {entry.get('id')!r} needs a key or a known form"
+        )
+    if entry["expect"] not in _ENV_EXPECTS:
+        raise ValueError(f"environment vector {entry.get('id')!r} has no known expect")
+    return EnvironmentVector(
+        str(entry["id"]),
+        key,
+        form,
+        str(entry.get("value", default)),
+        str(entry["expect"]),
+        bool(entry["echo_check"]),
+    )
+
+
+def parse_environment_vectors(raw: str) -> list[EnvironmentVector]:
+    """Parse the ``environment`` section of the vector file *raw*.
+
+    Raises:
+        ValueError: The schema version is not supported, or a vector has
+            neither or both of ``key`` and ``form``, or an unknown form or
+            expectation.
+    """
+    section: Mapping[str, Any] = _payload(raw)["environment"]
+    default = str(section["default_value"])
+    return [_parse_environment_vector(e, default) for e in section["vectors"]]
+
+
+def load_environment_vectors() -> list[EnvironmentVector]:
+    """Load the packaged environment vectors (see :func:`parse_environment_vectors`)."""
+    raw = resources.files(_DATA_PACKAGE).joinpath(_DATA_FILENAME).read_text("utf-8")
+    return parse_environment_vectors(raw)
 
 
 # ── static checks on the class ────────────────────────────────────────────────
@@ -150,7 +225,22 @@ def audit_classification(cls: type[BaseModel]) -> list[AuditFinding]:
                 )
             )
     findings.extend(_audit_lists(cls))
+    findings.extend(_audit_reserved_prefixes(cls))
     return findings
+
+
+def _env_names(cls: type[BaseModel]) -> list[str]:
+    declared = getattr(cls, "declared_env_keys", None)
+    return sorted(declared() if callable(declared) else cls.model_fields)
+
+
+def _audit_reserved_prefixes(cls: type[BaseModel]) -> list[AuditFinding]:
+    prefixes = tuple(p.upper() for p in getattr(cls, "RESERVED_ENV_PREFIXES", ()))
+    return [
+        AuditFinding("reserved-prefix", name, "starts with a reserved env prefix")
+        for name in _env_names(cls)
+        if prefixes and name.upper().startswith(prefixes)
+    ]
 
 
 def _audit_lists(cls: type[BaseModel]) -> list[AuditFinding]:
@@ -249,13 +339,123 @@ def audit_vectors(
     return findings
 
 
+# ── the process environment (SV-Q4) ──────────────────────────────────────────
+
+
+def _form_key(form: str, names: list[str]) -> str | None:
+    """Derive the key of *form* from the sorted field names *names*."""
+    if form == "suffix":
+        single = [name for name in names if "_" not in name]
+        return f"{single[0]}X" if single else None
+    multi = [name for name in names if len(name.split("_", 1)[0]) >= 4 and "_" in name]
+    if not multi:
+        return None
+    name = multi[0]
+    return {
+        "namespace": f"{name.split('_', 1)[0]}_M8_AUDIT_UNDECLARED",
+        "delete": name[1:],
+        "transpose": name[1] + name[0] + name[2:],
+        "file": f"{name}_FILE",
+    }.get(form)
+
+
+def _env_refusal(
+    cls: type[BaseModel], kwargs: Mapping[str, Any], key: str, value: str
+) -> tuple[bool, str]:
+    """Build *cls* with *key* set in the environment and ALLOW_INTERNAL_HTTP unset."""
+    with mock.patch.dict(os.environ, {key: value}):
+        os.environ.pop("ALLOW_INTERNAL_HTTP", None)
+        return _refusal(cls, kwargs)
+
+
+def _is_env_refusal(message: str) -> bool:
+    return UNKNOWN_ENV_KEY_ERROR in message or VAULT_SETTING_ERROR in message
+
+
+def _judge_environment(
+    vector: EnvironmentVector, key: str, outcome: tuple[bool, str], file_source: bool
+) -> list[AuditFinding]:
+    refused, message = outcome
+    expect = vector.expect
+    if expect == "file_source":
+        expect = "allowed" if file_source else "refused"
+    if expect == "allowed":
+        if refused and _is_env_refusal(message):
+            return [AuditFinding("environment", key, f"refused {vector.id}")]
+        return []
+    if not refused:
+        return [AuditFinding("environment", key, f"accepted {vector.id}")]
+    findings = []
+    if key not in message:
+        findings.append(
+            AuditFinding("environment", key, f"{vector.id} does not name the key")
+        )
+    if vector.echo_check and vector.value in message:
+        findings.append(AuditFinding("echo", key, f"{vector.id} is repeated"))
+    return findings
+
+
+def audit_environment(
+    cls: type[BaseModel],
+    base_kwargs: Mapping[str, Any],
+    *,
+    vectors: Iterable[EnvironmentVector] | None = None,
+) -> list[AuditFinding]:
+    """SV-Q4: each environment vector is refused or allowed as it expects.
+
+    Each vector sets one key in the process environment, with
+    ``ALLOW_INTERNAL_HTTP`` unset, and builds *cls* from *base_kwargs*. A key
+    that a form derives as a declared name is skipped. A key under each of the
+    class's ``RESERVED_ENV_PREFIXES`` must be allowed.
+
+    Args:
+        cls: The settings class, derived from ``CommonSettings``.
+        base_kwargs: Keyword arguments that build a valid instance of *cls*.
+        vectors: The vectors; the packaged file by default.
+    """
+    vector_set = vectors if vectors is not None else load_environment_vectors()
+    names = _env_names(cls)
+    declared = {name.upper() for name in names}
+    file_source = bool(getattr(cls, "SECRET_FILE_SOURCE", True))
+    findings: list[AuditFinding] = []
+    for vector in vector_set:
+        key = vector.key or _form_key(vector.form or "", names)
+        if key is None or key.upper() in declared:
+            continue
+        outcome = _env_refusal(cls, base_kwargs, key, vector.value)
+        findings.extend(_judge_environment(vector, key, outcome, file_source))
+    findings.extend(_audit_reserved_keys(cls, base_kwargs))
+    return findings
+
+
+def _audit_reserved_keys(
+    cls: type[BaseModel], base_kwargs: Mapping[str, Any]
+) -> list[AuditFinding]:
+    """A key under each of the class's ``RESERVED_ENV_PREFIXES`` is allowed."""
+    findings: list[AuditFinding] = []
+    for prefix in getattr(cls, "RESERVED_ENV_PREFIXES", ()):
+        key = f"{prefix}M8_AUDIT"
+        refused, message = _env_refusal(cls, base_kwargs, key, "1")
+        if refused and _is_env_refusal(message):
+            findings.append(
+                AuditFinding("environment", key, "refused a reserved-prefix key")
+            )
+    return findings
+
+
 def audit_settings(
     cls: type[BaseModel], base_kwargs: Mapping[str, Any]
 ) -> list[AuditFinding]:
-    """Run every audit on *cls*, built from *base_kwargs*."""
+    """Run every audit on *cls*, built from *base_kwargs*.
+
+    The environment audit runs for a class derived from ``CommonSettings``
+    (one that declares ``RESERVED_ENV_PREFIXES``).
+    """
     findings = audit_classification(cls)
     findings.extend(audit_instance(cls(**base_kwargs)))
     findings.extend(audit_vectors(cls, base_kwargs))
+    if hasattr(cls, "RESERVED_ENV_PREFIXES"):
+        findings.extend(audit_environment(cls, base_kwargs))
     return findings
 
 
@@ -269,13 +469,18 @@ def assert_settings_audit(cls: type[BaseModel], base_kwargs: Mapping[str, Any]) 
 
 __all__ = [
     "SETTINGS_VECTORS_SCHEMA_VERSION",
+    "VAULT_SETTING_ERROR",
     "AuditFinding",
+    "EnvironmentVector",
     "SettingsVector",
     "assert_settings_audit",
     "audit_classification",
+    "audit_environment",
     "audit_instance",
     "audit_settings",
     "audit_vectors",
+    "load_environment_vectors",
     "load_settings_vectors",
+    "parse_environment_vectors",
     "parse_settings_vectors",
 ]

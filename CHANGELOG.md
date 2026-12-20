@@ -32,6 +32,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
   `audit_instance` and `audit_vectors` run them one by one. The vectors
   are packaged as `auth_sdk_m8/testing/settings_vectors.json`
   (`load_settings_vectors`, schema `1`).
+- **Unknown-key check (`auth_sdk_m8.core.env_keys`, settings validation
+  `SV-Q4`).** `find_unknown_env_keys` and `EnvKeyPolicy` judge
+  process-environment keys against a class's declared names: a key in a
+  field's namespace or within two edits of a field is refused (see
+  *Changed*). The module needs only the standard library. `CommonSettings`
+  gains `declared_env_keys()`, `SECRET_FILE_SOURCE` (whether the class reads
+  `<FIELD>_FILE` keys) and `RESERVED_ENV_PREFIXES` (allowed test or tooling
+  prefixes); `VAULT_ENV_KEYS` lists the Vault keys. The settings audit
+  gains `audit_environment` and a `reserved-prefix` check, and the vector
+  file an `environment` section (`load_environment_vectors`).
 
 - **Issuer compatibility verdict and `/meta` client** (`auth_sdk_m8.issuer`,
   new `issuer` extra: `httpx`, `packaging`; the hard dependencies stay
@@ -63,6 +73,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Security
 
+- **A mistyped setting in the process environment no longer falls back to
+  its default.** pydantic-settings refuses an undeclared key in a dotenv
+  file but ignores one in the process environment, which is how compose
+  passes `env_file`. `REDIS_PASSWROD=…` therefore left `REDIS_PASSWORD` at
+  its default and `ENVIRONMNT=production` left the service in `local`.
+  `CommonSettings` now refuses such keys at startup.
+- **The Vault address and token are checked before Vault is contacted.**
+  `SECRET_PROVIDER`, `VAULT_ADDR` and `VAULT_TOKEN` were read outside the
+  model and never validated: a placeholder or malformed token was sent, and
+  plain `http://` reached any host.
 - **Control characters are refused on the raw input of every classified
   setting**, before parsing. pydantic's `HttpUrl` used to drop a CR/LF
   inside `FRONTEND_HOST`/`BACKEND_HOST` silently; the settings audit found
@@ -118,6 +138,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Changed
 
+- **Operator action required: an undeclared process-environment key in a
+  setting's namespace now refuses startup.** A key that shares the first
+  `_` token of a declared field (`DB_PASSWD`, `SESSION_COOKIE_DOMAIN`) or is
+  within two edits of a field, its `<FIELD>_FILE` form or a Vault key
+  (`ACESS_SECRET_KEY`, `DOMIAN`, `VAULT_ADR`) is refused; the error names
+  the key and the nearest setting. Rename or remove it. Allowed: declared
+  fields, `<FIELD>_FILE` while the class keeps the `_FILE` source,
+  `SECRET_PROVIDER`/`VAULT_ADDR`/`VAULT_TOKEN`, `SESSION_MANAGER`, `EMAIL`
+  and the class's `RESERVED_ENV_PREFIXES`. A test suite that sets its own
+  keys in a settings namespace declares their prefix there.
+- **Operator action required: the Vault keys are classified.**
+  `SECRET_PROVIDER` must be `env` or `vault` (any case); `VAULT_ADDR` an
+  `http(s)` URL with a host and no userinfo, with plain `http` to a dotted
+  host only when the process environment sets `ALLOW_INTERNAL_HTTP=true`;
+  `VAULT_TOKEN` and `/run/secrets/vault_token` the `secret.transport` form
+  (32–4096 characters from `A-Z a-z 0-9 . _ ~ -`, four character classes).
+  Current `hvs.`/`hvb.` tokens qualify; a legacy 26-character `s.` token, a
+  dev-mode `root` token or one generated with `!` does not. An empty value
+  still counts as unset.
+- **A subclass that replaces `settings_customise_sources` without the
+  `_FILE` source should set `SECRET_FILE_SOURCE = False`**, so a
+  `<FIELD>_FILE` key it would ignore is refused instead.
+- `CommonSettings` now states `extra="forbid"`. It was already the
+  pydantic-settings default, so dotenv files and init arguments behave as
+  before.
 - **Operator action required: every SDK setting now meets its validation
   class.** A value accepted before may now refuse startup; the error names
   the field and the rule, never the value. In particular:

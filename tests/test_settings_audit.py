@@ -9,13 +9,17 @@ Covers:
 """
 
 import json
-from typing import Annotated, Any, ClassVar, List, Optional
+import os
+from typing import Annotated, Any, ClassVar, List, Optional, Tuple
 
 import pytest
-from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, SecretStr, field_validator, model_validator
+from pydantic_settings import SettingsConfigDict
 
+from auth_sdk_m8.core import config
 from auth_sdk_m8.core.config import CommonSettings
 from auth_sdk_m8.core.consumer import ConsumerAuthMixin
+from auth_sdk_m8.core.env_keys import UNKNOWN_ENV_KEY_ERROR
 from auth_sdk_m8.core.setting_classes import (
     SETTING_CLASSES,
     host,
@@ -25,14 +29,19 @@ from auth_sdk_m8.core.setting_classes import (
 from auth_sdk_m8.observability.settings import ObservabilitySettingsMixin
 from auth_sdk_m8.testing.settings_audit import (
     SETTINGS_VECTORS_SCHEMA_VERSION,
+    VAULT_SETTING_ERROR,
     AuditFinding,
+    EnvironmentVector,
     SettingsVector,
     assert_settings_audit,
     audit_classification,
+    audit_environment,
     audit_instance,
     audit_settings,
     audit_vectors,
+    load_environment_vectors,
     load_settings_vectors,
+    parse_environment_vectors,
     parse_settings_vectors,
 )
 from tests.conftest import VALID_SETTINGS_KWARGS, IsolatedSettings
@@ -201,3 +210,143 @@ def test_assert_settings_audit_lists_every_finding() -> None:
     message = str(exc_info.value)
     assert "settings audit failed for _Broken" in message
     assert "[classification] UNCLASSIFIED" in message
+
+
+# ── the environment vectors (SV-Q4) ───────────────────────────────────────────
+
+
+def test_the_vault_marker_matches_config() -> None:
+    assert VAULT_SETTING_ERROR == config.VAULT_SETTING_ERROR
+
+
+def test_packaged_environment_vectors() -> None:
+    vectors = load_environment_vectors()
+    ids = [v.id for v in vectors]
+    assert len(ids) == len(set(ids))
+    assert {v.form for v in vectors if v.form} == {
+        "namespace",
+        "delete",
+        "transpose",
+        "suffix",
+        "file",
+    }
+    assert {v.expect for v in vectors} == {"refused", "allowed", "file_source"}
+
+
+def _env_raw(vectors: List[Any]) -> str:
+    return _raw(environment={"default_value": "d", "vectors": vectors})
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"id": "both", "key": "A", "form": "delete", "expect": "refused"},
+        {"id": "neither", "expect": "refused"},
+        {"id": "form", "form": "rot13", "expect": "refused"},
+        {"id": "expect", "key": "A", "expect": "maybe"},
+    ],
+)
+def test_parse_refuses_a_malformed_environment_vector(entry: Any) -> None:
+    with pytest.raises(ValueError, match="environment vector"):
+        parse_environment_vectors(_env_raw([{**entry, "echo_check": True}]))
+
+
+def test_parse_environment_vectors_default_value() -> None:
+    entry = {"id": "k", "key": "A", "expect": "allowed", "echo_check": False}
+    assert parse_environment_vectors(_env_raw([entry])) == [
+        EnvironmentVector("k", "A", None, "d", "allowed", False)
+    ]
+
+
+class _FullSources(CommonSettings):
+    """The default sources, the ``_FILE`` source included."""
+
+    model_config = SettingsConfigDict(env_file=None)
+
+
+def test_a_class_with_the_file_source_passes_the_environment_audit() -> None:
+    assert audit_environment(_FullSources, VALID_SETTINGS_KWARGS) == []
+
+
+class _Unchecked(IsolatedSettings):
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_unknown_env_keys(cls, data: Any) -> Any:
+        return data
+
+
+def test_environment_findings_when_the_check_is_missing() -> None:
+    details = {f.detail for f in audit_environment(_Unchecked, VALID_SETTINGS_KWARGS)}
+    assert {
+        "accepted namespace",
+        "accepted first-token-delete",
+        "accepted first-token-transpose",
+        "accepted single-token-suffix",
+        "accepted file-indirection",
+        "accepted secret-provider-unknown",
+        "accepted vault-token-short",
+    } <= details
+
+
+class _Noisy(IsolatedSettings):
+    RESERVED_ENV_PREFIXES: ClassVar[Tuple[str, ...]] = ("M8_RES_",)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_unknown_env_keys(cls, data: Any) -> Any:
+        if "M8_PROBE" in os.environ:
+            raise ValueError(f"bad value {os.environ['M8_PROBE']}")
+        if "M8_HOST" in os.environ or "M8_RES_M8_AUDIT" in os.environ:
+            raise ValueError(f"{UNKNOWN_ENV_KEY_ERROR}: refused")
+        return data
+
+
+def test_environment_findings_for_echo_unnamed_and_over_refusal() -> None:
+    vectors = [
+        EnvironmentVector("probe", "M8_PROBE", None, "probe-5d1c9a", "refused", True),
+        EnvironmentVector("host", "M8_HOST", None, "1", "allowed", False),
+    ]
+    findings = audit_environment(_Noisy, VALID_SETTINGS_KWARGS, vectors=vectors)
+    assert findings == [
+        AuditFinding("environment", "M8_PROBE", "probe does not name the key"),
+        AuditFinding("echo", "M8_PROBE", "probe is repeated"),
+        AuditFinding("environment", "M8_HOST", "refused host"),
+        AuditFinding("environment", "M8_RES_M8_AUDIT", "refused a reserved-prefix key"),
+    ]
+
+
+class _ClashingPrefix(IsolatedSettings):
+    RESERVED_ENV_PREFIXES: ClassVar[Tuple[str, ...]] = ("db_",)
+
+
+def test_a_field_under_a_reserved_prefix_is_a_finding() -> None:
+    findings = audit_classification(_ClashingPrefix)
+    assert (
+        AuditFinding(
+            "reserved-prefix", "DB_PASSWORD", "starts with a reserved env prefix"
+        )
+        in findings
+    )
+    assert audit_environment(_ClashingPrefix, VALID_SETTINGS_KWARGS, vectors=[]) == []
+
+
+class _Doubled(BaseModel):
+    AAAA_B: str = "x"
+
+
+class _Single(BaseModel):
+    ABC: str = "x"
+
+
+def test_forms_skip_declared_and_underivable_keys() -> None:
+    vectors = [
+        EnvironmentVector(form, None, form, "v", "refused", True)
+        for form in ("namespace", "transpose", "suffix")
+    ]
+    # transpose derives the declared AAAA_B; neither class has the other forms.
+    assert audit_environment(_Doubled, {}, vectors=vectors[1:2]) == []
+    assert audit_environment(_Doubled, {}, vectors=vectors[2:]) == []
+    assert audit_environment(_Single, {}, vectors=vectors[:1]) == []
+    assert audit_environment(_Single, {}, vectors=vectors[2:]) == [
+        AuditFinding("environment", "ABCX", "accepted suffix")
+    ]

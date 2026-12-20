@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "description": "Malicious settings vectors per validation class (settings-validation plan SV-S5). Every vector must be refused for every field of its class; a vector with echo_check must not appear in the refusal (SV-S6). 'repeat' is [prefix, character, count]. Number vectors assume bounds inside (-1e12, 1e12). Consumers outside the SDK (the media worker, SV-Q2) keep a byte-identical copy.",
+  "description": "Malicious settings vectors per validation class (settings-validation plan SV-S5), and process-environment key vectors (SV-Q4, see environment.description). Every vector must be refused for every field of its class; a vector with echo_check must not appear in the refusal (SV-S6). 'repeat' is [prefix, character, count]. Number vectors assume bounds inside (-1e12, 1e12). Consumers outside the SDK (the media worker, SV-Q2) keep a byte-identical copy.",
   "universal": [
     {
       "id": "placeholder-exact",
@@ -353,6 +353,162 @@
       {
         "id": "empty",
         "value": "",
+        "echo_check": false
+      }
+    ]
+  },
+  "environment": {
+    "description": "Process-environment keys (SV-Q4). Each vector sets one key, with ALLOW_INTERNAL_HTTP unset, and builds the class. 'form' derives the key from the class's own fields: 'namespace' is <first token>_M8_AUDIT_UNDECLARED, 'delete' drops the first character, 'transpose' swaps the first two, 'suffix' appends X to a single-token field, 'file' is <FIELD>_FILE. 'expect' is 'refused' (the refusal names the key), 'allowed' (no unknown-key or Vault refusal) or 'file_source' (allowed only when the class reads _FILE keys). A vector without 'value' uses default_value. The Vault vectors apply to classes derived from CommonSettings.",
+    "default_value": "m8-audit-env-value-5d1c9a",
+    "vectors": [
+      {
+        "id": "namespace",
+        "form": "namespace",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "first-token-delete",
+        "form": "delete",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "first-token-transpose",
+        "form": "transpose",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "single-token-suffix",
+        "form": "suffix",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "file-indirection",
+        "form": "file",
+        "expect": "file_source",
+        "echo_check": true
+      },
+      {
+        "id": "outside-every-namespace",
+        "key": "M8AUDIT_OUTSIDE_NAMESPACE",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "host-session-manager",
+        "key": "SESSION_MANAGER",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "host-email",
+        "key": "EMAIL",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "secret-provider-env",
+        "key": "SECRET_PROVIDER",
+        "value": "env",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "secret-provider-vault-upper",
+        "key": "SECRET_PROVIDER",
+        "value": "VAULT",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "secret-provider-unknown",
+        "key": "SECRET_PROVIDER",
+        "value": "m8-audit-provider",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "secret-provider-typo",
+        "key": "SECRET_PROVDER",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-addr-typo",
+        "key": "VAULT_ADR",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-token-lower-case",
+        "key": "vault_token",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-addr-https",
+        "key": "VAULT_ADDR",
+        "value": "https://vault.example.org:8200",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "vault-addr-service",
+        "key": "VAULT_ADDR",
+        "value": "http://vault:8200",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "vault-addr-plain-http-dotted",
+        "key": "VAULT_ADDR",
+        "value": "http://vault.example.org:8200",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-addr-scheme",
+        "key": "VAULT_ADDR",
+        "value": "ftp://vault:8200",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-addr-userinfo",
+        "key": "VAULT_ADDR",
+        "value": "https://m8audit:pw-5d1c9a@vault:8200",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-token-valid",
+        "key": "VAULT_TOKEN",
+        "value": "hvs.Auditvault-1234_VTK-abcdef-ghijkl-mnopqr",
+        "expect": "allowed",
+        "echo_check": true
+      },
+      {
+        "id": "vault-token-short",
+        "key": "VAULT_TOKEN",
+        "value": "hvs.Ab1-short",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-token-bang",
+        "key": "VAULT_TOKEN",
+        "value": "Xz9!Abcdef1234ghijkl5678mnopqr90stuvwx",
+        "expect": "refused",
+        "echo_check": true
+      },
+      {
+        "id": "vault-token-placeholder",
+        "key": "VAULT_TOKEN",
+        "value": "changethis",
+        "expect": "refused",
         "echo_check": false
       }
     ]

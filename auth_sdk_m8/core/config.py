@@ -22,16 +22,32 @@ Usage::
 
 import re
 from collections.abc import Mapping
-from os import getenv
+from functools import lru_cache
+from os import environ, getenv
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Tuple
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Dict,
+    Final,
+    FrozenSet,
+    List,
+    Literal,
+    Optional,
+    Tuple,
+)
 from urllib.parse import quote_plus
 
 from pydantic import (
+    AliasChoices,
+    ConfigDict,
     EmailStr,
     HttpUrl,
     PrivateAttr,
     SecretStr,
+    TypeAdapter,
+    ValidationError,
     computed_field,
     field_validator,
     model_validator,
@@ -39,6 +55,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from auth_sdk_m8.core.config_health import check_config_health as check_config_health
+from auth_sdk_m8.core.env_keys import EnvKeyPolicy, unknown_env_keys_message
 from auth_sdk_m8.core.placeholders import assert_no_placeholders
 from auth_sdk_m8.core.setting_classes import (
     SECRET_CLASSES,
@@ -59,6 +76,74 @@ from auth_sdk_m8.core.setting_classes import (
     url_needs_internal_http,
 )
 from auth_sdk_m8.schemas.shared import ValidationConstants
+
+# ── Vault keys read outside the model (SV-Q4, Appendix C item 5) ─────────────
+
+#: Undeclared keys ``settings_customise_sources`` reads itself. The unknown-key
+#: check allows them, refuses a typo of one, and classifies their values.
+VAULT_ENV_KEYS: Final[Tuple[str, ...]] = (
+    "SECRET_PROVIDER",
+    "VAULT_ADDR",
+    "VAULT_TOKEN",
+)
+#: Start of the refusal of a malformed Vault key.
+VAULT_SETTING_ERROR: Final[str] = "Invalid Vault setting"
+
+_SECRET_PROVIDERS: Final[Tuple[str, ...]] = ("env", "vault")
+# The strings pydantic reads as a true bool.
+_TRUE_VALUES: Final[FrozenSet[str]] = frozenset({"1", "on", "t", "true", "y", "yes"})
+_HIDE_INPUT: Final[ConfigDict] = ConfigDict(hide_input_in_errors=True)
+_VAULT_ADAPTERS: Final[Dict[str, "TypeAdapter[Any]"]] = {
+    # enum (env, vault) is checked in _vault_value_error.
+    "VAULT_ADDR": TypeAdapter(Annotated[str, url()], config=_HIDE_INPUT),
+    "VAULT_TOKEN": TypeAdapter(
+        Annotated[SecretStr, secret_transport()], config=_HIDE_INPUT
+    ),
+}
+
+
+def _vault_value_error(key: str, value: str) -> Optional[str]:
+    """Return why the Vault key *key* refuses *value*, naming the rule only."""
+    if key == "SECRET_PROVIDER":
+        if value.lower() in _SECRET_PROVIDERS:
+            return None
+        return "SECRET_PROVIDER must be env or vault"
+    try:
+        _VAULT_ADAPTERS[key].validate_python(value)
+    except ValidationError as exc:
+        message = str(exc.errors(include_input=False)[0]["msg"])
+        return f"{key} {message.removeprefix('Value error, ')}"
+    return None
+
+
+def _check_vault_env(env: Mapping[str, str]) -> None:
+    """Refuse a malformed ``SECRET_PROVIDER``, ``VAULT_ADDR`` or ``VAULT_TOKEN``.
+
+    An empty value counts as unset. Plain ``http`` to a dotted Vault host needs
+    ``ALLOW_INTERNAL_HTTP=true`` in the process environment itself: Vault is
+    read before the settings files are parsed.
+
+    Raises:
+        ValueError: A value contains the placeholder or breaks its class. The
+            message names the key and the rule, never the value.
+    """
+    present = {key: value for key in VAULT_ENV_KEYS if (value := env.get(key, ""))}
+    assert_no_placeholders(present)
+    errors = [
+        error
+        for key, value in present.items()
+        if (error := _vault_value_error(key, value)) is not None
+    ]
+    opted_in = env.get("ALLOW_INTERNAL_HTTP", "").lower() in _TRUE_VALUES
+    if url_needs_internal_http(present.get("VAULT_ADDR", "")) and not opted_in:
+        errors.append(
+            "VAULT_ADDR uses plain http:// to a dotted host: use https://, a "
+            "single-label service name or localhost, or set "
+            "ALLOW_INTERNAL_HTTP=true in the process environment"
+        )
+    if errors:
+        raise ValueError(f"{VAULT_SETTING_ERROR}: {'; '.join(errors)}.")
+
 
 # ── Secret providers ──────────────────────────────────────────────────────────
 
@@ -107,6 +192,28 @@ def _build_vault_source(vault_addr: str, vault_token: str) -> Any:
         }
 
     return _vault_source
+
+
+def _vault_source_from_env() -> Any:
+    """Return the Vault source in production or staging with ``SECRET_PROVIDER=vault``.
+
+    The address and token are checked before Vault is contacted, so a
+    malformed token is never sent and plain ``http`` never reaches a dotted
+    host without the opt-in.
+    """
+    env = getenv("ENVIRONMENT", "").lower()
+    secret_provider = getenv("SECRET_PROVIDER", "").lower()
+    if env not in {"production", "staging"} or secret_provider != "vault":  # nosec B105 - a provider name
+        return None
+    vault_addr = getenv("VAULT_ADDR")
+    vault_token = getenv("VAULT_TOKEN")
+    token_file = "/run/secrets/vault_token"  # nosec B105
+    if not vault_token and Path(token_file).is_file():
+        vault_token = Path(token_file).read_text(encoding="utf-8").strip()
+    _check_vault_env({**environ, "VAULT_TOKEN": vault_token or ""})
+    if vault_addr and vault_token:
+        return _build_vault_source(vault_addr, vault_token)
+    return None
 
 
 def _read_secret_file(path_str: str, field_name: str) -> str:
@@ -294,9 +401,36 @@ class CommonSettings(BaseSettings):
     # for a model-level check the whole input dict, which holds every secret
     # read from kwargs, env, .env, *_FILE or Vault. A subclass that declares its
     # own ``model_config`` keeps this: pydantic merges configs on inheritance.
-    model_config = SettingsConfigDict(hide_input_in_errors=True)
+    #
+    # ``extra="forbid"`` refuses an undeclared key in a dotenv file, the init
+    # arguments or Vault. The process environment, which pydantic-settings
+    # never checks, is covered by _refuse_unknown_env_keys (SV-Q4).
+    model_config = SettingsConfigDict(hide_input_in_errors=True, extra="forbid")
 
     ENV_FILE_DIR: ClassVar[Path] = Path(__file__).resolve().parent
+    #: The class reads ``<FIELD>_FILE`` keys (the ``_FILE`` source of
+    #: settings_customise_sources). A subclass that replaces the sources
+    #: without it sets ``False``, so such a key is refused, not ignored.
+    SECRET_FILE_SOURCE: ClassVar[bool] = True
+    #: Prefixes of test or tooling keys the class's own tests set in a
+    #: settings namespace (for example ``MEDIA_TEST_``). They are allowed; no
+    #: field may start with one (the settings audit checks).
+    RESERVED_ENV_PREFIXES: ClassVar[Tuple[str, ...]] = ()
+
+    @classmethod
+    def declared_env_keys(cls) -> FrozenSet[str]:
+        """Return the environment names the class reads its fields from."""
+        prefix = cls.model_config.get("env_prefix") or ""
+        names: set[str] = set()
+        for name, info in cls.model_fields.items():
+            alias = info.validation_alias or info.alias
+            if isinstance(alias, AliasChoices):
+                names.update(c for c in alias.choices if isinstance(c, str))
+            elif isinstance(alias, str):
+                names.add(alias)
+            else:
+                names.add(prefix + name)
+        return frozenset(names)
 
     required_fields: ClassVar[List[str]] = [
         "DOMAIN",
@@ -811,6 +945,21 @@ class CommonSettings(BaseSettings):
 
     @model_validator(mode="before")
     @classmethod
+    def _refuse_unknown_env_keys(cls, data: Any) -> Any:
+        """Refuse a mistyped or unsupported process-environment key (SV-Q4).
+
+        An undeclared key in a setting's namespace (its first ``_`` token), or
+        within two edits of a setting, stops startup instead of being ignored.
+        The Vault keys are allowed and their values classified.
+        """
+        found = _env_key_policy(cls).find(environ)
+        if found:
+            raise ValueError(unknown_env_keys_message(found))
+        _check_vault_env(environ)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
     def _refuse_placeholder_input(cls, data: Any) -> Any:
         """Refuse a raw input value that contains the placeholder."""
         if isinstance(data, Mapping):
@@ -1100,14 +1249,19 @@ class CommonSettings(BaseSettings):
             env_settings,
             file_secret_settings,
         ]
-        env = getenv("ENVIRONMENT", "").lower()
-        secret_provider = getenv("SECRET_PROVIDER", "").lower()
-        if env in {"production", "staging"} and secret_provider == "vault":  # nosec B105
-            vault_addr = getenv("VAULT_ADDR")
-            vault_token = getenv("VAULT_TOKEN")
-            token_file = "/run/secrets/vault_token"  # nosec B105
-            if not vault_token and Path(token_file).is_file():
-                vault_token = Path(token_file).read_text(encoding="utf-8").strip()
-            if vault_addr and vault_token:
-                sources.append(_build_vault_source(vault_addr, vault_token))
+        vault_source = _vault_source_from_env()
+        if vault_source is not None:
+            sources.append(vault_source)
         return tuple(sources)
+
+
+@lru_cache(maxsize=256)
+def _env_key_policy(cls: "type[CommonSettings]") -> EnvKeyPolicy:
+    """Return the unknown-key policy of *cls*, built once per class."""
+    return EnvKeyPolicy(
+        cls.declared_env_keys(),
+        file_source=cls.SECRET_FILE_SOURCE,
+        allowed=VAULT_ENV_KEYS,
+        reserved_prefixes=cls.RESERVED_ENV_PREFIXES,
+        case_sensitive=bool(cls.model_config.get("case_sensitive")),
+    )
