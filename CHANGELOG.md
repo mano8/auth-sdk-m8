@@ -13,6 +13,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Added
 
+- **Validation classes for settings fields (`auth_sdk_m8.core.setting_classes`,
+  settings validation `SV-D2`).** A field declares exactly one class in its
+  annotation, for example `Annotated[SecretStr, secret_transport()]`, and the
+  class carries its check: `secret.transport`, `secret.password`,
+  `secret.material`, `identifier`, `url`, `host`, `path`, `number`, `enum`,
+  `text`, `structured` and `bool`. Every string class refuses NUL and other
+  control characters; a blank optional value reads as unset. Lookups:
+  `setting_class_of`, `setting_classes_of`, `fields_of_class`; the plain-http
+  host rule: `is_plain_http_host`, `url_needs_internal_http`. Every own field
+  of `CommonSettings`, `ConsumerAuthMixin` and `ObservabilitySettingsMixin`
+  is classified.
+
 - **Issuer compatibility verdict and `/meta` client** (`auth_sdk_m8.issuer`,
   new `issuer` extra: `httpx`, `packaging`; the hard dependencies stay
   pydantic-only). Generic building blocks for a consumer that refuses to
@@ -91,6 +103,42 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Changed
 
+- **Operator action required: every SDK setting now meets its validation
+  class.** A value accepted before may now refuse startup; the error names
+  the field and the rule, never the value. In particular:
+  - `ACCESS_SECRET_KEY`, `REFRESH_SECRET_KEY`, `REFRESH_SECRET_KEY_OLD`,
+    `EVENT_SIGNING_KEY`, `SECRET_KEY` and the consumer `PRIVATE_API_SECRET`
+    must be 32–4096 characters from `A-Z a-z 0-9 . _ ~ -` with an upper, a
+    lower, a digit and one of `. _ ~ -` (the templates' documented rule;
+    `$`, `#`, quotes, backslash and spaces are no longer accepted);
+    `DB_PASSWORD`/`REDIS_PASSWORD` may no longer hold whitespace, `$`, `#`,
+    quotes or backslash;
+  - **every secret value of a service must be distinct** (for example
+    `DB_PASSWORD` ≠ `REDIS_PASSWORD`, `ACCESS_SECRET_KEY` ≠
+    `REFRESH_SECRET_KEY`), including secrets a subclass classifies;
+  - `ACCESS_TOKEN_ALGORITHM` is one of `HS256`, `RS256`, `ES256`;
+    `DB_ENGINE` is `InnoDB` and `DB_CHARSET` is `utf8mb4`;
+  - URLs (`JWKS_URI`, `INTROSPECTION_URL`, `FRONTEND_HOST`,
+    `BACKEND_HOST`) are `http`/`https` with a host, no userinfo and no
+    fragment; **plain `http://` to a dotted host needs
+    `ALLOW_INTERNAL_HTTP=true`** in every environment (a single-label
+    service name, `localhost`, `*.localhost` or loopback does not);
+  - `TOKEN_ISSUER`/`TOKEN_AUDIENCE` are a URL or a plain name, without
+    spaces, quotes or shell metacharacters; key and SSL file paths are
+    absolute and normalized; `METRICS_GROUPS` holds only `all`, `traffic`,
+    `performance`, `reliability`, `health` and `auth`;
+  - numbers are bounded: token lifetimes, `JWKS_CACHE_TTL_SECONDS`
+    (1–86400), `HSTS_MAX_AGE` (0–63072000), ports (1–65535).
+- **`SENTRY_DSN` is now an optional `SecretStr`** (class `secret.material`,
+  `http(s)://key@host/project`), so it is redacted from dumps. Code that read
+  it as a URL calls `.get_secret_value()`.
+- **A blank optional setting reads as unset**, for example `REDIS_SSL_CA=`
+  or `REFRESH_SECRET_KEY_OLD=` in an env file.
+- **`ALLOW_INTERNAL_HTTP=true` logs a warning at every start**
+  (`check_config_health`).
+- `secret_fields`, `secret_keys` and `passwords` now list every classified
+  secret (`SECRET_KEY`, `REFRESH_SECRET_KEY_OLD`, `EVENT_SIGNING_KEY`,
+  `SENTRY_DSN` added), so the issuer's debug dump redacts them too.
 - **Operator action required: any setting that contains `changethis` now
   refuses startup**, in every environment, including `local` and
   non-secret fields (`DB_USER=changethis_user`, `ACCESS_KEY_ID=changethis_hex_kid`).

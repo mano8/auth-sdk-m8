@@ -8,6 +8,9 @@ from auth_sdk_m8.core.config import CommonSettings
 from auth_sdk_m8.core.consumer import ConsumerAuthMixin
 from tests.conftest import VALID_SETTINGS_KWARGS
 
+# A secret.transport value distinct from every fixture secret (SV-D4).
+_CONSUMER_SECRET = "Consmr-4567_PAS-consmr-abcdef-ghijkl-mnopqr"
+
 
 class ConsumerSettings(ConsumerAuthMixin, CommonSettings):
     """Minimal consumer settings for tests."""
@@ -44,7 +47,7 @@ def test_consumer_mixin_stateful_with_fields_ok() -> None:
         AUTH_SERVICE_ROLE="consumer",
         TOKEN_MODE="stateful",
         INTROSPECTION_URL="http://auth:8000/user/private/v1/jti-status",
-        PRIVATE_API_SECRET="supersecret",
+        PRIVATE_API_SECRET=_CONSUMER_SECRET,
     )
     assert s.INTROSPECTION_URL is not None
     assert isinstance(s.PRIVATE_API_SECRET, SecretStr)
@@ -75,7 +78,7 @@ def test_consumer_mixin_stateful_missing_url_raises() -> None:
         _make(
             AUTH_SERVICE_ROLE="consumer",
             TOKEN_MODE="stateful",
-            PRIVATE_API_SECRET="supersecret",
+            PRIVATE_API_SECRET=_CONSUMER_SECRET,
         )
 
 

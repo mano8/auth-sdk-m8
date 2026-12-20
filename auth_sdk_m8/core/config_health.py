@@ -283,6 +283,22 @@ def _check_internal_url_config(
     return fatal, warnings
 
 
+def _check_internal_http_opt_in(settings: _SettingsProto) -> list[str]:
+    """Warn at every start while the ALLOW_INTERNAL_HTTP escape hatch is on.
+
+    Plain http to a single-label service name, localhost or a loopback address
+    needs no opt-in (settings-validation SV-Q5); the escape hatch only admits
+    plain http to a dotted host, so it should stay visible.
+    """
+    if not getattr(settings, "ALLOW_INTERNAL_HTTP", False):
+        return []
+    return [
+        "CONFIG: ALLOW_INTERNAL_HTTP=true — plain http:// to a dotted host is "
+        "accepted for url settings and inter-service calls. Use https://, or a "
+        "single-label service name on a trusted internal network, and unset it."
+    ]
+
+
 def _check_allowed_hosts_config(
     settings: _SettingsProto,
     environment: str,
@@ -405,6 +421,7 @@ def check_config_health(
     - JWKS_URI / INTROSPECTION_URL using http:// in prod/strict (warning/fatal)
     - EVENT_SIGNING_ENABLED=false (warning / fatal under STRICT)
     - EVENT_SIGNING_ACCEPT_UNSIGNED=true in production or strict (warning / fatal)
+    - ALLOW_INTERNAL_HTTP=true (warning, at every start)
     """
     strict: bool = getattr(settings, "STRICT_PRODUCTION_MODE", False)
     algo = settings.ACCESS_TOKEN_ALGORITHM
@@ -427,6 +444,7 @@ def check_config_health(
     f8, w8 = _check_allowed_hosts_config(settings, environment, strict)
     f9, w9 = _check_internal_url_config(settings, environment, strict)
     f10, w10 = _check_event_signing_config(settings, environment, strict)
+    w11 = _check_internal_http_opt_in(settings)
 
     warnings: list[str] = []
     warnings.extend(w1)
@@ -437,6 +455,7 @@ def check_config_health(
     warnings.extend(w8)
     warnings.extend(w9)
     warnings.extend(w10)
+    warnings.extend(w11)
     fatal_errors = f1 + f2 + f3 + f4 + f5 + f7 + f8 + f9 + f10
 
     for warning in warnings:

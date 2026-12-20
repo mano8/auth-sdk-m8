@@ -738,6 +738,33 @@ immediately.
 - `TOKEN_ISSUER` and `TOKEN_AUDIENCE` are required when `TOKEN_STRICT_VALIDATION=true` (the
   default); boot fails without them.
 - `ACCESS_PUBLIC_KEY_FILE` or `JWKS_URI` is required with `RS256`/`ES256`; no implicit fallback.
+- Every field meets its **validation class** (below); every secret value of a service is
+  distinct from its other secrets; and plain `http://` to a dotted host needs
+  `ALLOW_INTERNAL_HTTP=true`.
+
+**Validation classes (`auth_sdk_m8.core.setting_classes`).** Every own field of `CommonSettings`,
+`ConsumerAuthMixin` and `ObservabilitySettingsMixin` declares exactly one class in its annotation
+(`Annotated[SecretStr, secret_transport()]`), and the class carries the check. Every string class
+also refuses NUL and other control characters, and a blank optional value reads as unset.
+
+| Class | Rule | Fields (examples) |
+| --- | --- | --- |
+| `secret.transport` | 32–4096 chars from `A-Z a-z 0-9 . _ ~ -`, with an upper, a lower, a digit and one of `. _ ~ -` | `ACCESS_SECRET_KEY`, `REFRESH_SECRET_KEY`(`_OLD`), `EVENT_SIGNING_KEY`, `SECRET_KEY`, `PRIVATE_API_SECRET` |
+| `secret.password` | 8–1024 chars, upper, lower, digit, special; no whitespace, `$`, `#`, quotes or backslash | `DB_PASSWORD`, `REDIS_PASSWORD` |
+| `secret.material` | a declared format | `SENTRY_DSN` (`http(s)://key@host/project`, now a `SecretStr`) |
+| `identifier` | a pattern per kind | `PROJECT_NAME`, `STACK_NAME`, `DB_USER`, `ACCESS_KEY_ID`, `TOKEN_ISSUER`/`TOKEN_AUDIENCE` (a URL or a plain name) |
+| `url` | `http`/`https`, a host, no userinfo, no fragment; plain `http` only to a single-label name, `localhost`, `*.localhost` or loopback unless `ALLOW_INTERNAL_HTTP=true` | `JWKS_URI`, `INTROSPECTION_URL`, `FRONTEND_HOST`, `BACKEND_HOST` |
+| `host` | host name, `localhost` or IPv4 (optional port) | `DOMAIN`, `DB_HOST`, `REDIS_HOST`, `SMTP_HOST` |
+| `path` | absolute, normalized | `ACCESS_*_KEY_FILE`, `REDIS_SSL_*` |
+| `number` | explicit bounds | `ACCESS_TOKEN_EXPIRE_MINUTES` 1–1440, `REFRESH_TOKEN_EXPIRE_MINUTES` 1–525600, `JWKS_CACHE_TTL_SECONDS` 1–86400, `HSTS_MAX_AGE` 0–63072000, ports 1–65535 |
+| `enum` | a closed set | `ACCESS_TOKEN_ALGORITHM` (`HS256`, `RS256`, `ES256`; never `none`), `DB_ENGINE` (`InnoDB`), `DB_CHARSET` (`utf8mb4`) |
+| `text` | printable, bounded; header values header-safe | `CONTENT_SECURITY_POLICY`, `PERMISSIONS_POLICY`, `REFERRER_POLICY` |
+| `structured` | a list whose entries are checked | `ALLOWED_HOSTS`, `OAUTH_ALLOWED_REDIRECT_*`, `METRICS_GROUPS` (the six group names) |
+| `bool` | the type | every flag |
+
+`secret_fields`, `secret_keys` and `passwords` stay for compatibility and equal the
+classification. A subclass that adds a field declares its class the same way; a subclass secret
+joins the distinctness check automatically.
 
 | Setting | SDK default | `local` / dev | fa-auth-m8 `hardened_m8` | fastapi-m8 consumer | Production overlay |
 | --- | --- | --- | --- | --- | --- |
@@ -853,7 +880,7 @@ for Chrome extensions or native-app OAuth clients.
 | `OAUTH_ALLOWED_REDIRECT_PREFIXES` | `[]` | Optional full-URI allowlist for operator-controlled extension binding. Empty = open public-client model (any extension with the correct scheme). |
 | `CORS_ALLOWED_ORIGIN_SCHEMES` | `[]` | URI scheme prefixes allowed as `Origin` in CORS preflight requests. Required for Chrome extension `fetch()` calls. |
 | `ALLOWED_HOSTS` | `None` | Comma-separated list of accepted `Host` header values for Starlette `TrustedHostMiddleware`. `None` disables host-header checking. Checked at startup by `check_config_health`: missing in production → warning; missing under `STRICT_PRODUCTION_MODE` or containing `'*'` under strict → fatal. |
-| `ALLOW_INTERNAL_HTTP` | `False` | Break-glass opt-in: allow `JWKS_URI` and `INTROSPECTION_URL` to use plain `http://` in staging/production when all inter-service traffic is confined to a trusted internal Docker network. Without this flag, `http://` in those fields produces a warning in staging/production and a fatal in strict mode. |
+| `ALLOW_INTERNAL_HTTP` | `False` | Break-glass opt-in for plain `http://`. At settings time it admits plain `http://` to a **dotted** host on any `url`-class field (a single-label service name, `localhost`, `*.localhost` or loopback needs no opt-in). In staging/production it also allows `JWKS_URI` and `INTROSPECTION_URL` over `http://`; without it those produce a warning, fatal in strict mode. While it is `true`, `check_config_health` logs a warning at every start. |
 
 Both settings accept comma-separated strings from env vars:
 
@@ -1199,6 +1226,7 @@ auth_sdk_m8/
 │   ├── consumer.py      # ConsumerAuthMixin — consumer introspection settings
 │   ├── exceptions.py    # InvalidToken, ConfigurationError
 │   ├── placeholders.py  # find_placeholders — the `changethis` rule (SV-D1)
+│   ├── setting_classes.py # validation classes per settings field (SV-D2)
 │   └── security.py      # ComSecurityHelper (legacy: PKCE, token hashing)
 ├── security/
 │   ├── factory.py            # build_access_validator() — settings-driven factory
