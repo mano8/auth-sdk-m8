@@ -325,8 +325,12 @@ def test_lookup() -> None:
 
 
 def _own_fields(cls: type[BaseModel]) -> dict[str, Any]:
-    hints = cls.__dict__.get("__annotations__", {})
-    return {name: info for name, info in cls.model_fields.items() if name in hints}
+    # A field no base class declares. Not read from ``__annotations__``, which
+    # Python 3.14 evaluates lazily and no longer keeps in the class __dict__.
+    inherited = {
+        name for base in cls.__mro__[1:] for name in getattr(base, "model_fields", {})
+    }
+    return {n: i for n, i in cls.model_fields.items() if n not in inherited}
 
 
 @pytest.mark.parametrize(
