@@ -1,6 +1,7 @@
 """Shared fixtures and JWT helpers for the auth-sdk-m8 test suite."""
 
 from datetime import datetime, timedelta, timezone
+from typing import ClassVar
 
 import jwt
 import pytest
@@ -107,6 +108,9 @@ class IsolatedSettings(CommonSettings):
     """CommonSettings subclass that reads ONLY from constructor kwargs."""
 
     model_config = SettingsConfigDict(env_file=None)
+    # The sources below drop the _FILE source, so <FIELD>_FILE keys are
+    # refused, not ignored (SV-Q4).
+    SECRET_FILE_SOURCE: ClassVar[bool] = False
 
     @classmethod
     def settings_customise_sources(

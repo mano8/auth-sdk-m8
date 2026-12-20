@@ -1409,6 +1409,10 @@ def test_file_secret_source_missing_file_fails_construction(
 
 # ── CommonSettings.settings_customise_sources ─────────────────────────────────
 
+# Vault tokens in the secret.transport form (SV-Q4 classifies VAULT_TOKEN).
+_VAULT_TOKEN = "hvs.Vaultenv-1234_VTK-abcdef-ghijkl-mnopqr"
+_VAULT_FILE_TOKEN = "hvs.Vaultfile-5678_VTF-abcdef-ghijkl-mnopqr"
+
 
 def test_common_settings_customise_sources_no_vault(
     monkeypatch: pytest.MonkeyPatch,
@@ -1433,7 +1437,7 @@ def test_common_settings_customise_sources_vault(
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("SECRET_PROVIDER", "vault")
     monkeypatch.setenv("VAULT_ADDR", "http://vault:8200")
-    monkeypatch.setenv("VAULT_TOKEN", "mytoken")
+    monkeypatch.setenv("VAULT_TOKEN", _VAULT_TOKEN)
 
     mock_hvac = MagicMock()
     mock_hvac.Client.return_value = MagicMock()
@@ -1467,7 +1471,7 @@ def test_common_settings_customise_sources_vault_token_from_file(
     ):
         mock_path_instance = MagicMock()
         mock_path_instance.is_file.return_value = True
-        mock_path_instance.read_text.return_value = "file-token"
+        mock_path_instance.read_text.return_value = _VAULT_FILE_TOKEN
         mock_path_cls.return_value = mock_path_instance
 
         sources = CommonSettings.settings_customise_sources(

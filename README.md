@@ -766,6 +766,32 @@ also refuses NUL and other control characters, and a blank optional value reads 
 classification. A subclass that adds a field declares its class the same way; a subclass secret
 joins the distinctness check automatically.
 
+**Unknown keys (`auth_sdk_m8.core.env_keys`).** `CommonSettings` declares `extra="forbid"`, which
+refuses an undeclared key in a dotenv file, the init arguments or Vault. pydantic-settings never
+checks the process environment, which is how compose passes an `env_file` to a container, so a
+mistyped key there used to be dropped and its setting fell back to the default. At every start
+`CommonSettings` now refuses a process-environment key that is not declared and either shares the
+first `_` token of a declared field (`REDIS_PASSWROD`, `DB_PASSWD`) or is within two edits of a
+field, its `<FIELD>_FILE` form or a Vault key (`ACESS_SECRET_KEY`, `ENVIRONMNT`, `VAULT_ADR`). The
+error names each key and the nearest setting, never a value. Always allowed:
+
+- a declared field (any case, unless the class sets `case_sensitive`; `env_prefix` and aliases
+  are honoured);
+- `<FIELD>_FILE`, only while the class keeps the `_FILE` source. A subclass that replaces
+  `settings_customise_sources` without it sets `SECRET_FILE_SOURCE = False`, and such a key is
+  then refused instead of ignored;
+- `SECRET_PROVIDER`, `VAULT_ADDR` and `VAULT_TOKEN`, which are classified: `SECRET_PROVIDER` is
+  `env` or `vault`; `VAULT_ADDR` is a `url` (plain `http` to a dotted host needs
+  `ALLOW_INTERNAL_HTTP=true` in the process environment itself, since Vault is read before the
+  settings files); `VAULT_TOKEN` (or `/run/secrets/vault_token`) is a `secret.transport`. They
+  are checked before Vault is contacted;
+- `SESSION_MANAGER` and `EMAIL`, which desktop sessions and git set;
+- keys under the class's `RESERVED_ENV_PREFIXES`, for test or tooling keys in a settings
+  namespace (`RESERVED_ENV_PREFIXES = ("MEDIA_TEST_",)`). No field may start with one.
+
+A key outside every namespace and more than two edits from every setting (`PATH`, `FOO=1`) is
+not a typo of a setting and is ignored, as before.
+
 **Settings audit (`auth_sdk_m8.testing.settings_audit`).** Every service runs it over its own
 settings class in its test suite:
 
@@ -782,10 +808,13 @@ It fails on: a field with no class or several (`classification`); a secret-class
 not a `SecretStr` (`secret-type`); `secret_fields`/`secret_keys`/`passwords` that differ from the
 classification (`secret-lists`); a secret visible in `repr`, `str` or a dump (`redaction`); two
 secrets sharing a value (`distinct`); a malicious vector of a field's class that is accepted
-(`vector`); and a refusal that repeats the refused value (`echo`). The vectors are published as
-`auth_sdk_m8/testing/settings_vectors.json` (`load_settings_vectors()`): placeholder variants for
-every class, plus per class oversize values, NUL/CR/LF, shell metacharacters,
-`file:`/`javascript:`/userinfo/fragment URLs, path traversal, out-of-range numbers and `none`.
+(`vector`); a refusal that repeats the refused value (`echo`); a process-environment key refused
+or allowed against its vector (`environment`); and a field under a reserved prefix
+(`reserved-prefix`). The vectors are published as `auth_sdk_m8/testing/settings_vectors.json`
+(`load_settings_vectors()`): placeholder variants for every class, plus per class oversize values,
+NUL/CR/LF, shell metacharacters, `file:`/`javascript:`/userinfo/fragment URLs, path traversal,
+out-of-range numbers and `none`. Its `environment` section (`load_environment_vectors()`) holds
+typo forms derived from the class's own fields, `_FILE`, host, Vault and residual keys.
 
 | Setting | SDK default | `local` / dev | fa-auth-m8 `hardened_m8` | fastapi-m8 consumer | Production overlay |
 | --- | --- | --- | --- | --- | --- |
