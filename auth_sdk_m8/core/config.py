@@ -181,7 +181,7 @@ def parse_cors(value: str) -> List[str]:
 _FailureMode = Annotated[Literal["fail_open", "fail_closed"], enum()]
 # A token claim (iss / aud): an http(s) URL or a plain name, no spaces, quotes,
 # shell or other metacharacters.
-_TOKEN_CLAIM_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:/-]*"
+_TOKEN_CLAIM_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:/-]*"  # nosec B105 - a regex, not a secret
 _EMAIL_PATTERN = r"[^\s@]+@[^\s@]+"
 _SENTRY_DSN_PATTERN = (
     r"https?://[A-Za-z0-9]+@[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9/._-]+"
