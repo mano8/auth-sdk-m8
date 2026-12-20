@@ -82,6 +82,8 @@ librt==0.15.0
     # via mypy
 license-expression==30.4.4
     # via cyclonedx-python-lib
+lizard==1.26.1
+    # via auth-sdk-m8 (pyproject.toml)
 markdown-it-py==4.2.0
     # via rich
 mdurl==0.1.2
@@ -107,6 +109,7 @@ packaging==26.4
 pathspec==1.1.1
     # via
     #   hatchling
+    #   lizard
     #   mypy
 pip-api==0.0.34
     # via pip-audit
@@ -141,6 +144,7 @@ pydantic-settings==2.14.2
     # via auth-sdk-m8 (pyproject.toml)
 pygments==2.20.0
     # via
+    #   lizard
     #   pytest
     #   rich
 pyjwt==2.15.1
