@@ -714,6 +714,7 @@ What strict mode adds on top of the base `check_config_health` checks:
 - `ALLOWED_HOSTS` not configured → **fatal** (base: warning in production only)
 - `ALLOWED_HOSTS` contains wildcard `'*'` → **fatal**
 - `JWKS_URI` / `INTROSPECTION_URL` using `http://` in `staging`/`production` → **fatal** (base: warning; bypass with `ALLOW_INTERNAL_HTTP=true`)
+- An effective `fail_open` degradation mode (only possible with an explicit `AUTH_STRICT_MODE=false`) → **fatal** (base: warning in production)
 
 ---
 
@@ -751,7 +752,7 @@ placeholder fails closed immediately.
 | `CONTENT_SECURITY_POLICY_ENABLED` | `false` | never (local-blocked) | never | never | **opt-in only**; never automatic |
 | `SESSION_COOKIE_SECURE` | `false` | `false` | `false` | N/A | `true` (overlay) |
 | `ALLOW_INTERNAL_HTTP` | `false` | no check in `local` | Docker-network-only (single trusted host) | Docker-network-only | `true` opt-in (single trusted Docker host) |
-| `AUTH_STRICT_MODE` | `false` | `false` | `false` | `false` | optionally `true` for fail-closed Redis ops |
+| `AUTH_STRICT_MODE` | unset → follows the production gate | `false` | `false` | `false` | `true` when unset (production gate); an explicit `false` warns, and is fatal under strict, while a control is `fail_open` |
 
 > **HSTS and CSP are never inferred from the production flag.** Both are browser-persisted and
 > hard to reverse; enabling either on a plain-HTTP or localhost stack breaks the browser for that
@@ -879,13 +880,15 @@ When Redis is unavailable, each security control can independently `fail_open` (
 
 | Setting | Default | Controls |
 | --- | --- | --- |
-| `AUTH_STRICT_MODE` | `false` | When `true`, overrides all per-control modes to `fail_closed` |
+| `AUTH_STRICT_MODE` | unset: `ENVIRONMENT == "production"` or `STRICT_PRODUCTION_MODE` | When `true`, overrides all per-control modes to `fail_closed` |
 | `REFRESH_VALIDATION_FAILURE_MODE` | `fail_closed` | Refresh token allowlist check |
 | `SESSION_WRITE_FAILURE_MODE` | `fail_closed` | Session write on login / logout revocation |
 | `RATE_LIMIT_FAILURE_MODE` | `fail_open` | Refresh rate limiter |
 | `ACCESS_REVOCATION_FAILURE_MODE` | `fail_closed` | Access token JTI blacklist check |
 
 > **Security note:** `ACCESS_REVOCATION_FAILURE_MODE` defaults to `fail_closed` — any outage (auth service, Redis, network) that prevents verifying token revocation returns HTTP 503 rather than accepting a potentially-revoked token. Availability-first stacks can set `ACCESS_REVOCATION_FAILURE_MODE=fail_open` to preserve service availability during outages. High-security stacks can set `AUTH_STRICT_MODE=true` to force all controls closed regardless of individual settings.
+
+> **Production default (3.5.0):** when `AUTH_STRICT_MODE` is not set, it follows the production gate, `ENVIRONMENT == "production"` or `STRICT_PRODUCTION_MODE`, so production fails closed on every control. Set `AUTH_STRICT_MODE=false` explicitly to tune per control. `check_config_health` then reports any control left `fail_open`, `RATE_LIMIT_FAILURE_MODE` included: a warning in production, fatal under `STRICT_PRODUCTION_MODE`.
 
 ```ini
 # Harden everything — any Redis outage blocks the request
@@ -894,7 +897,8 @@ AUTH_STRICT_MODE=true
 # Availability-first: allow requests when revocation check unavailable
 ACCESS_REVOCATION_FAILURE_MODE=fail_open
 
-# Or tune per-control (AUTH_STRICT_MODE must be false/unset)
+# Or tune per-control (AUTH_STRICT_MODE must be false; in production set it
+# explicitly, since unset follows the production gate)
 RATE_LIMIT_FAILURE_MODE=fail_closed
 ```
 

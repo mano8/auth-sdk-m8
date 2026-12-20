@@ -588,6 +588,9 @@ class CommonSettings(BaseSettings):
     # Controls service behaviour when Redis is unavailable for each security
     # control.  fail_open: allow through.  fail_closed: return 503.
     # AUTH_STRICT_MODE=true overrides all per-control modes to fail_closed.
+    # When AUTH_STRICT_MODE is not set, it follows the production gate
+    # (ENVIRONMENT == "production" or STRICT_PRODUCTION_MODE): see
+    # _derive_auth_strict_mode.  Set it explicitly to opt out (3.5.0).
     AUTH_STRICT_MODE: bool = False
     REFRESH_VALIDATION_FAILURE_MODE: Literal["fail_open", "fail_closed"] = "fail_closed"
     SESSION_WRITE_FAILURE_MODE: Literal["fail_open", "fail_closed"] = "fail_closed"
@@ -654,6 +657,21 @@ class CommonSettings(BaseSettings):
         return self.SET_REDOC and not self._docs_gated
 
     # ── Validators ────────────────────────────────────────────────────────────
+
+    @model_validator(mode="after")
+    def _derive_auth_strict_mode(self) -> "CommonSettings":
+        """Default AUTH_STRICT_MODE to the production gate when it is not set.
+
+        An explicit value, from the environment or a keyword argument, always
+        wins.  The field stays out of ``model_fields_set``, so an unset value
+        remains distinguishable.  This runs before every subclass validator,
+        so they read the effective value.
+        """
+        if "AUTH_STRICT_MODE" not in self.model_fields_set:
+            self.__dict__["AUTH_STRICT_MODE"] = (
+                self.ENVIRONMENT == "production" or self.STRICT_PRODUCTION_MODE
+            )
+        return self
 
     @model_validator(mode="after")
     def _enforce_refresh_algorithm(self) -> "CommonSettings":
