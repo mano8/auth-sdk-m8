@@ -113,6 +113,18 @@ class SettingClass:
             self.check(value)
         return value
 
+    @staticmethod
+    def _refuse_control_input(value: Any) -> Any:
+        """Refuse control characters in the raw input, before any parsing.
+
+        A parser may normalize them away (pydantic's ``HttpUrl`` drops CR/LF),
+        so the after-check alone would accept a malformed value silently.
+        """
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if isinstance(raw, str):
+            _require_printable(raw)
+        return value
+
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
@@ -122,6 +134,9 @@ class SettingClass:
             schema = core_schema.no_info_after_validator_function(
                 self._validate, schema
             )
+        schema = core_schema.no_info_before_validator_function(
+            self._refuse_control_input, schema
+        )
         if self.optional:
             schema = core_schema.no_info_before_validator_function(
                 _empty_to_none, schema

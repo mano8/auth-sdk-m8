@@ -24,6 +24,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
   host rule: `is_plain_http_host`, `url_needs_internal_http`. Every own field
   of `CommonSettings`, `ConsumerAuthMixin` and `ObservabilitySettingsMixin`
   is classified.
+- **Settings audit helper (`auth_sdk_m8.testing.settings_audit`).**
+  `assert_settings_audit(cls, base_kwargs)` runs every check a service's
+  test suite needs: classification completeness, `SecretStr` typing, the
+  compatibility lists, redaction, distinct secrets, each class's malicious
+  vectors and no echo of a refused value. `audit_classification`,
+  `audit_instance` and `audit_vectors` run them one by one. The vectors
+  are packaged as `auth_sdk_m8/testing/settings_vectors.json`
+  (`load_settings_vectors`, schema `1`).
 
 - **Issuer compatibility verdict and `/meta` client** (`auth_sdk_m8.issuer`,
   new `issuer` extra: `httpx`, `packaging`; the hard dependencies stay
@@ -55,6 +63,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Security
 
+- **Control characters are refused on the raw input of every classified
+  setting**, before parsing. pydantic's `HttpUrl` used to drop a CR/LF
+  inside `FRONTEND_HOST`/`BACKEND_HOST` silently; the settings audit found
+  it.
+- **A refused `BACKEND_CORS_ORIGINS` entry is no longer echoed.**
+  `parse_cors` named the offending origin in its error; it now names the
+  entry's position (`at entry N`). Found by the settings audit.
 - **The `changethis` placeholder always refuses startup (settings
   validation `SV-D1`).** `CommonSettings` refused it only as an exact,
   whole value of the four `secret_fields`, so a derived string

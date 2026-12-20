@@ -164,12 +164,16 @@ def parse_cors(value: str) -> List[str]:
     """
     host_pattern = ValidationConstants.HTTP_HOST_REGEX
     origins: List[str] = []
-    for origin in value.split(","):
+    for index, origin in enumerate(value.split(",")):
         origin = origin.strip().rstrip("/")
         if not origin:
             continue
         if not host_pattern.match(origin):
-            raise ValueError(f"Invalid host in BACKEND_CORS_ORIGINS: '{origin}'")
+            # The entry's position, never its value (SV-S6).
+            raise ValueError(
+                f"Invalid origin in BACKEND_CORS_ORIGINS at entry {index}: "
+                "expected an http(s) origin with a host and an optional port."
+            )
         origins.append(origin)
     if not origins:
         raise ValueError("BACKEND_CORS_ORIGINS must contain at least one valid origin")

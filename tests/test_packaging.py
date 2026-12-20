@@ -47,6 +47,7 @@ class TestWheelContents:
         with zipfile.ZipFile(built_distributions["wheel"]) as zf:
             names = zf.namelist()
         assert "auth_sdk_m8/testing/authorization_matrix.json" in names
+        assert "auth_sdk_m8/testing/settings_vectors.json" in names
         assert "auth_sdk_m8/__init__.py" in names
         assert "auth_sdk_m8/authorization.py" in names
 

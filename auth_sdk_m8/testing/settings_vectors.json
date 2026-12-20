@@ -1,0 +1,360 @@
+{
+  "schema_version": "1",
+  "description": "Malicious settings vectors per validation class (settings-validation plan SV-S5). Every vector must be refused for every field of its class; a vector with echo_check must not appear in the refusal (SV-S6). 'repeat' is [prefix, character, count]. Number vectors assume bounds inside (-1e12, 1e12). Consumers outside the SDK (the media worker, SV-Q2) keep a byte-identical copy.",
+  "universal": [
+    {
+      "id": "placeholder-exact",
+      "value": "changethis",
+      "echo_check": false
+    },
+    {
+      "id": "placeholder-upper",
+      "value": "CHANGETHIS",
+      "echo_check": false
+    },
+    {
+      "id": "placeholder-derived",
+      "value": "changethis_auth_user",
+      "echo_check": false
+    },
+    {
+      "id": "placeholder-embedded",
+      "value": "xx-ChangeThis-xx",
+      "echo_check": false
+    }
+  ],
+  "classes": {
+    "secret.transport": [
+      {
+        "id": "too-short",
+        "value": "Ab1-short",
+        "echo_check": true
+      },
+      {
+        "id": "dollar",
+        "value": "Abcdef$1234_XYZ-abcdef-ghijkl-mnopqr-stuvwx",
+        "echo_check": true
+      },
+      {
+        "id": "hash",
+        "value": "Abcdef#1234_XYZ-abcdef-ghijkl-mnopqr-stuvwx",
+        "echo_check": true
+      },
+      {
+        "id": "quote",
+        "value": "Abcdef'1234_XYZ-abcdef-ghijkl-mnopqr-stuvwx",
+        "echo_check": true
+      },
+      {
+        "id": "backslash",
+        "value": "Abcdef\\1234_XYZ-abcdef-ghijkl-mnopqr-stuvwx",
+        "echo_check": true
+      },
+      {
+        "id": "space",
+        "value": "Abcdef 1234_XYZ-abcdef-ghijkl-mnopqr-stuvwx",
+        "echo_check": true
+      },
+      {
+        "id": "nul",
+        "value": "Abcdef-1234_XYZ-abcdef-ghijkl-mnopqr-stu\u0000vwx",
+        "echo_check": true
+      },
+      {
+        "id": "crlf",
+        "value": "Abcdef-1234_XYZ-abcdef-ghijkl-mnopqr-stu\r\nvwx",
+        "echo_check": true
+      },
+      {
+        "id": "no-symbol",
+        "value": "Abcdef1234XYZabcdefghijklmnopqrstuvwxAB",
+        "echo_check": true
+      },
+      {
+        "id": "oversize",
+        "repeat": [
+          "Aa1-",
+          "a",
+          10240
+        ],
+        "echo_check": true
+      }
+    ],
+    "secret.password": [
+      {
+        "id": "weak",
+        "value": "weak",
+        "echo_check": true
+      },
+      {
+        "id": "dollar",
+        "value": "MyPassw0rd$x",
+        "echo_check": true
+      },
+      {
+        "id": "hash",
+        "value": "MyPassw0rd#x",
+        "echo_check": true
+      },
+      {
+        "id": "double-quote",
+        "value": "MyPassw0rd\"x",
+        "echo_check": true
+      },
+      {
+        "id": "space",
+        "value": "My Passw0rd!x",
+        "echo_check": true
+      },
+      {
+        "id": "nul",
+        "value": "MyPassw0rd!\u0000x",
+        "echo_check": true
+      },
+      {
+        "id": "oversize",
+        "repeat": [
+          "Aa1!",
+          "a",
+          10240
+        ],
+        "echo_check": true
+      }
+    ],
+    "secret.material": [
+      {
+        "id": "nul",
+        "value": "material\u0000value",
+        "echo_check": true
+      },
+      {
+        "id": "crlf",
+        "value": "material\r\nvalue",
+        "echo_check": true
+      },
+      {
+        "id": "oversize",
+        "repeat": [
+          "",
+          "a",
+          20480
+        ],
+        "echo_check": true
+      }
+    ],
+    "identifier": [
+      {
+        "id": "shell-subst",
+        "value": "$(id)",
+        "echo_check": true
+      },
+      {
+        "id": "backtick",
+        "value": "`id`",
+        "echo_check": true
+      },
+      {
+        "id": "shell-chain",
+        "value": "a b;rm -rf /",
+        "echo_check": true
+      },
+      {
+        "id": "nul",
+        "value": "ab\u0000cd",
+        "echo_check": true
+      },
+      {
+        "id": "crlf",
+        "value": "ab\r\ncd",
+        "echo_check": true
+      },
+      {
+        "id": "oversize",
+        "repeat": [
+          "",
+          "a",
+          10240
+        ],
+        "echo_check": true
+      }
+    ],
+    "host": [
+      {
+        "id": "shell-subst",
+        "value": "$(id)",
+        "echo_check": true
+      },
+      {
+        "id": "space",
+        "value": "a b",
+        "echo_check": true
+      },
+      {
+        "id": "nul",
+        "value": "ab\u0000cd",
+        "echo_check": true
+      },
+      {
+        "id": "url",
+        "value": "http://host.example",
+        "echo_check": true
+      },
+      {
+        "id": "oversize",
+        "repeat": [
+          "",
+          "a",
+          10240
+        ],
+        "echo_check": true
+      }
+    ],
+    "url": [
+      {
+        "id": "file",
+        "value": "file:///etc/passwd",
+        "echo_check": true
+      },
+      {
+        "id": "javascript",
+        "value": "javascript:alert(1)",
+        "echo_check": true
+      },
+      {
+        "id": "data",
+        "value": "data:text/html,x",
+        "echo_check": true
+      },
+      {
+        "id": "ftp",
+        "value": "ftp://host.example/x",
+        "echo_check": true
+      },
+      {
+        "id": "userinfo",
+        "value": "https://user:pass@host.example/",
+        "echo_check": true
+      },
+      {
+        "id": "fragment",
+        "value": "https://host.example/x#frag",
+        "echo_check": true
+      },
+      {
+        "id": "crlf",
+        "value": "https://host.example/\r\nX-Evil: 1",
+        "echo_check": true
+      },
+      {
+        "id": "oversize",
+        "repeat": [
+          "https://host.example/",
+          "a",
+          10240
+        ],
+        "echo_check": true
+      }
+    ],
+    "path": [
+      {
+        "id": "relative",
+        "value": "relative/path",
+        "echo_check": true
+      },
+      {
+        "id": "traversal",
+        "value": "/opt/../etc/passwd",
+        "echo_check": true
+      },
+      {
+        "id": "nul",
+        "value": "/opt/keys\u0000x",
+        "echo_check": true
+      }
+    ],
+    "number": [
+      {
+        "id": "huge",
+        "value": 1000000000000,
+        "echo_check": false
+      },
+      {
+        "id": "negative-huge",
+        "value": -1000000000000,
+        "echo_check": false
+      },
+      {
+        "id": "empty",
+        "value": "",
+        "echo_check": false
+      }
+    ],
+    "enum": [
+      {
+        "id": "none",
+        "value": "none",
+        "echo_check": false
+      },
+      {
+        "id": "unknown",
+        "value": "INVALID-VALUE",
+        "echo_check": true
+      },
+      {
+        "id": "empty",
+        "value": "",
+        "echo_check": false
+      }
+    ],
+    "text": [
+      {
+        "id": "nul",
+        "value": "ab\u0000cd",
+        "echo_check": true
+      },
+      {
+        "id": "crlf",
+        "value": "default-src 'self'\r\nSet-Cookie: x=1",
+        "echo_check": true
+      },
+      {
+        "id": "oversize",
+        "repeat": [
+          "",
+          "a",
+          10240
+        ],
+        "echo_check": true
+      }
+    ],
+    "structured": [
+      {
+        "id": "shell-subst",
+        "value": "$(id)",
+        "echo_check": true
+      },
+      {
+        "id": "nul",
+        "value": "ab\u0000cd",
+        "echo_check": true
+      },
+      {
+        "id": "crlf",
+        "value": "ab\r\ncd",
+        "echo_check": true
+      }
+    ],
+    "bool": [
+      {
+        "id": "maybe",
+        "value": "maybe",
+        "echo_check": false
+      },
+      {
+        "id": "empty",
+        "value": "",
+        "echo_check": false
+      }
+    ]
+  }
+}
