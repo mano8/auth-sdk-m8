@@ -21,17 +21,12 @@ from auth_sdk_m8.core.config_health import (
     check_config_health,
 )
 from auth_sdk_m8.core.exceptions import ConfigurationError
-from tests.conftest import PROD_VALID_KEY, VALID_SETTINGS_KWARGS, IsolatedSettings
+from tests.conftest import PROD_KEYS, VALID_SETTINGS_KWARGS, IsolatedSettings
 
 _CONTROLS = ("refresh_validation", "session_write", "rate_limit", "access_revocation")
-# Production-safe keys, so the placeholder guard accepts production settings.
-_KWARGS: dict[str, Any] = {
-    **VALID_SETTINGS_KWARGS,
-    "SECRET_KEY": PROD_VALID_KEY,
-    "ACCESS_SECRET_KEY": PROD_VALID_KEY,
-    "REFRESH_SECRET_KEY": PROD_VALID_KEY,
-    "EVENT_SIGNING_KEY": PROD_VALID_KEY,
-}
+# Production-safe keys, one per secret (distinct secrets, SV-S3), so the
+# placeholder guard accepts production settings.
+_KWARGS: dict[str, Any] = {**VALID_SETTINGS_KWARGS, **PROD_KEYS}
 
 
 def _settings(**overrides: Any) -> IsolatedSettings:

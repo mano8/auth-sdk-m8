@@ -136,7 +136,9 @@ def test_event_signing_enabled_with_empty_string_raises() -> None:
 
 def test_event_signing_enabled_with_weak_key_raises() -> None:
     """A key that fails SECRET_KEY_REGEX must be rejected even when signing is enabled."""
-    with pytest.raises(Exception, match="EVENT_SIGNING_KEY must be a valid secret key"):
+    with pytest.raises(
+        Exception, match=r"EVENT_SIGNING_KEY\s+Value error, must be a valid secret key"
+    ):
         IsolatedSettings(**{**VALID_SETTINGS_KWARGS, "EVENT_SIGNING_KEY": "tooweak"})
 
 

@@ -1,6 +1,7 @@
 """Shared fixtures and JWT helpers for the auth-sdk-m8 test suite."""
 
 from datetime import datetime, timedelta, timezone
+from typing import ClassVar
 
 import jwt
 import pytest
@@ -18,6 +19,17 @@ WRONG_KEY = "Zyxwvu-9876_ABC-zyxwvu-tsrqpo-nmlkji-hgfedc"
 # ENVIRONMENT="production" or STRICT_PRODUCTION_MODE=True so the
 # placeholder-guard validator does not reject the config.
 PROD_VALID_KEY = "ProdKy-5678_ZAB-prodky-nopqrs-tuvwxy-zabcde"
+# Every secret of a service must be distinct (SV-S3), so each fixture secret
+# has its own value. The dev keys are public in git and listed in
+# CommonSettings._dev_placeholder_keys; the PROD_KEYS are not.
+DEV_REFRESH_KEY = "Devref-2345_RFK-devref-abcdef-ghijkl-mnopqr"
+DEV_EVENT_KEY = "Devevt-3456_EVK-devevt-abcdef-ghijkl-mnopqr"
+PROD_KEYS: dict = {
+    "SECRET_KEY": "ProdSk-6789_SKY-prodsk-nopqrs-tuvwxy-zabcde",
+    "ACCESS_SECRET_KEY": PROD_VALID_KEY,
+    "REFRESH_SECRET_KEY": "ProdRf-7890_RFK-prodrf-nopqrs-tuvwxy-zabcde",
+    "EVENT_SIGNING_KEY": "ProdEv-8901_EVK-prodev-nopqrs-tuvwxy-zabcde",
+}
 
 # 2048-bit RSA keypair generated for tests only — never use in production.
 RSA_PRIVATE_PEM = """-----BEGIN RSA PRIVATE KEY-----
@@ -58,6 +70,7 @@ ZtJUy2pbhysV/Th9gu8sxnKN2mNzTgSeGVaE+Yk5hpi+UTqfWQCK594KTowJa0LT
 MwIDAQAB
 -----END PUBLIC KEY-----"""
 VALID_PASSWORD = "MyPassw0rd!"
+VALID_REDIS_PASSWORD = "MyRedisPassw0rd!"
 
 VALID_SETTINGS_KWARGS: dict = {
     "DOMAIN": "localhost",
@@ -68,9 +81,8 @@ VALID_SETTINGS_KWARGS: dict = {
     "BACKEND_HOST": "http://localhost:8000",
     "FRONTEND_HOST": "http://localhost:3000",
     "BACKEND_CORS_ORIGINS": "http://localhost:3000",
-    "SECRET_KEY": VALID_KEY,
     "ACCESS_SECRET_KEY": VALID_KEY,
-    "REFRESH_SECRET_KEY": VALID_KEY,
+    "REFRESH_SECRET_KEY": DEV_REFRESH_KEY,
     # The 1.0.0 secure-by-default posture is RS256 + strict iss/aud binding.
     # This shared fixture pins the documented OPT-OUT (single-service/dev:
     # explicit HS256 + permissive validation) so the broad suite keeps exercising
@@ -79,7 +91,7 @@ VALID_SETTINGS_KWARGS: dict = {
     "TOKEN_STRICT_VALIDATION": False,
     # Event signing is ON by default in 1.0.0; supply a key so the secure
     # default is satisfied for settings-construction tests.
-    "EVENT_SIGNING_KEY": VALID_KEY,
+    "EVENT_SIGNING_KEY": DEV_EVENT_KEY,
     "DB_HOST": "localhost",
     "DB_PORT": 3306,
     "DB_DATABASE": "testdb",
@@ -88,7 +100,7 @@ VALID_SETTINGS_KWARGS: dict = {
     "REDIS_HOST": "localhost",
     "REDIS_PORT": 6379,
     "REDIS_USER": "redisuser",
-    "REDIS_PASSWORD": VALID_PASSWORD,
+    "REDIS_PASSWORD": VALID_REDIS_PASSWORD,
 }
 
 
@@ -96,6 +108,9 @@ class IsolatedSettings(CommonSettings):
     """CommonSettings subclass that reads ONLY from constructor kwargs."""
 
     model_config = SettingsConfigDict(env_file=None)
+    # The sources below drop the _FILE source, so <FIELD>_FILE keys are
+    # refused, not ignored (SV-Q4).
+    SECRET_FILE_SOURCE: ClassVar[bool] = False
 
     @classmethod
     def settings_customise_sources(

@@ -13,6 +13,36 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Added
 
+- **Validation classes for settings fields (`auth_sdk_m8.core.setting_classes`,
+  settings validation `SV-D2`).** A field declares exactly one class in its
+  annotation, for example `Annotated[SecretStr, secret_transport()]`, and the
+  class carries its check: `secret.transport`, `secret.password`,
+  `secret.material`, `identifier`, `url`, `host`, `path`, `number`, `enum`,
+  `text`, `structured` and `bool`. Every string class refuses NUL and other
+  control characters; a blank optional value reads as unset. Lookups:
+  `setting_class_of`, `setting_classes_of`, `fields_of_class`; the plain-http
+  host rule: `is_plain_http_host`, `url_needs_internal_http`. Every own field
+  of `CommonSettings`, `ConsumerAuthMixin` and `ObservabilitySettingsMixin`
+  is classified.
+- **Settings audit helper (`auth_sdk_m8.testing.settings_audit`).**
+  `assert_settings_audit(cls, base_kwargs)` runs every check a service's
+  test suite needs: classification completeness, `SecretStr` typing, the
+  compatibility lists, redaction, distinct secrets, each class's malicious
+  vectors and no echo of a refused value. `audit_classification`,
+  `audit_instance` and `audit_vectors` run them one by one. The vectors
+  are packaged as `auth_sdk_m8/testing/settings_vectors.json`
+  (`load_settings_vectors`, schema `1`).
+- **Unknown-key check (`auth_sdk_m8.core.env_keys`, settings validation
+  `SV-Q4`).** `find_unknown_env_keys` and `EnvKeyPolicy` judge
+  process-environment keys against a class's declared names: a key in a
+  field's namespace or within two edits of a field is refused (see
+  *Changed*). The module needs only the standard library. `CommonSettings`
+  gains `declared_env_keys()`, `SECRET_FILE_SOURCE` (whether the class reads
+  `<FIELD>_FILE` keys) and `RESERVED_ENV_PREFIXES` (allowed test or tooling
+  prefixes); `VAULT_ENV_KEYS` lists the Vault keys. The settings audit
+  gains `audit_environment` and a `reserved-prefix` check, and the vector
+  file an `environment` section (`load_environment_vectors`).
+
 - **Issuer compatibility verdict and `/meta` client** (`auth_sdk_m8.issuer`,
   new `issuer` extra: `httpx`, `packaging`; the hard dependencies stay
   pydantic-only). Generic building blocks for a consumer that refuses to
@@ -43,6 +73,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Security
 
+- **A mistyped setting in the process environment no longer falls back to
+  its default.** pydantic-settings refuses an undeclared key in a dotenv
+  file but ignores one in the process environment, which is how compose
+  passes `env_file`. `REDIS_PASSWROD=…` therefore left `REDIS_PASSWORD` at
+  its default and `ENVIRONMNT=production` left the service in `local`.
+  `CommonSettings` now refuses such keys at startup.
+- **The Vault address and token are checked before Vault is contacted.**
+  `SECRET_PROVIDER`, `VAULT_ADDR` and `VAULT_TOKEN` were read outside the
+  model and never validated: a placeholder or malformed token was sent, and
+  plain `http://` reached any host.
+- **Control characters are refused on the raw input of every classified
+  setting**, before parsing. pydantic's `HttpUrl` used to drop a CR/LF
+  inside `FRONTEND_HOST`/`BACKEND_HOST` silently; the settings audit found
+  it.
+- **A refused `BACKEND_CORS_ORIGINS` entry is no longer echoed.**
+  `parse_cors` named the offending origin in its error; it now names the
+  entry's position (`at entry N`). Found by the settings audit.
 - **The `changethis` placeholder always refuses startup (settings
   validation `SV-D1`).** `CommonSettings` refused it only as an exact,
   whole value of the four `secret_fields`, so a derived string
@@ -99,6 +146,67 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ### Changed
 
+- **Operator action required: an undeclared process-environment key in a
+  setting's namespace now refuses startup.** A key that shares the first
+  `_` token of a declared field (`DB_PASSWD`, `SESSION_COOKIE_DOMAIN`) or is
+  within two edits of a field, its `<FIELD>_FILE` form or a Vault key
+  (`ACESS_SECRET_KEY`, `DOMIAN`, `VAULT_ADR`) is refused; the error names
+  the key and the nearest setting. Rename or remove it. Allowed: declared
+  fields, `<FIELD>_FILE` while the class keeps the `_FILE` source,
+  `SECRET_PROVIDER`/`VAULT_ADDR`/`VAULT_TOKEN`, `SESSION_MANAGER`, `EMAIL`
+  and the class's `RESERVED_ENV_PREFIXES`. A test suite that sets its own
+  keys in a settings namespace declares their prefix there.
+- **Operator action required: the Vault keys are classified.**
+  `SECRET_PROVIDER` must be `env` or `vault` (any case); `VAULT_ADDR` an
+  `http(s)` URL with a host and no userinfo, with plain `http` to a dotted
+  host only when the process environment sets `ALLOW_INTERNAL_HTTP=true`;
+  `VAULT_TOKEN` and `/run/secrets/vault_token` the `secret.transport` form
+  (32–4096 characters from `A-Z a-z 0-9 . _ ~ -`, four character classes).
+  Current `hvs.`/`hvb.` tokens qualify; a legacy 26-character `s.` token, a
+  dev-mode `root` token or one generated with `!` does not. An empty value
+  still counts as unset.
+- **A subclass that replaces `settings_customise_sources` without the
+  `_FILE` source should set `SECRET_FILE_SOURCE = False`**, so a
+  `<FIELD>_FILE` key it would ignore is refused instead.
+- `CommonSettings` now states `extra="forbid"`. It was already the
+  pydantic-settings default, so dotenv files and init arguments behave as
+  before.
+- **Operator action required: every SDK setting now meets its validation
+  class.** A value accepted before may now refuse startup; the error names
+  the field and the rule, never the value. In particular:
+  - `ACCESS_SECRET_KEY`, `REFRESH_SECRET_KEY`, `REFRESH_SECRET_KEY_OLD`,
+    `EVENT_SIGNING_KEY`, `SECRET_KEY` and the consumer `PRIVATE_API_SECRET`
+    must be 32–4096 characters from `A-Z a-z 0-9 . _ ~ -` with an upper, a
+    lower, a digit and one of `. _ ~ -` (the templates' documented rule;
+    `$`, `#`, quotes, backslash and spaces are no longer accepted);
+    `DB_PASSWORD`/`REDIS_PASSWORD` may no longer hold whitespace, `$`, `#`,
+    quotes or backslash;
+  - **every secret value of a service must be distinct** (for example
+    `DB_PASSWORD` ≠ `REDIS_PASSWORD`, `ACCESS_SECRET_KEY` ≠
+    `REFRESH_SECRET_KEY`), including secrets a subclass classifies;
+  - `ACCESS_TOKEN_ALGORITHM` is one of `HS256`, `RS256`, `ES256`;
+    `DB_ENGINE` is `InnoDB` and `DB_CHARSET` is `utf8mb4`;
+  - URLs (`JWKS_URI`, `INTROSPECTION_URL`, `FRONTEND_HOST`,
+    `BACKEND_HOST`) are `http`/`https` with a host, no userinfo and no
+    fragment; **plain `http://` to a dotted host needs
+    `ALLOW_INTERNAL_HTTP=true`** in every environment (a single-label
+    service name, `localhost`, `*.localhost` or loopback does not);
+  - `TOKEN_ISSUER`/`TOKEN_AUDIENCE` are a URL or a plain name, without
+    spaces, quotes or shell metacharacters; key and SSL file paths are
+    absolute and normalized; `METRICS_GROUPS` holds only `all`, `traffic`,
+    `performance`, `reliability`, `health` and `auth`;
+  - numbers are bounded: token lifetimes, `JWKS_CACHE_TTL_SECONDS`
+    (1–86400), `HSTS_MAX_AGE` (0–63072000), ports (1–65535).
+- **`SENTRY_DSN` is now an optional `SecretStr`** (class `secret.material`,
+  `http(s)://key@host/project`), so it is redacted from dumps. Code that read
+  it as a URL calls `.get_secret_value()`.
+- **A blank optional setting reads as unset**, for example `REDIS_SSL_CA=`
+  or `REFRESH_SECRET_KEY_OLD=` in an env file.
+- **`ALLOW_INTERNAL_HTTP=true` logs a warning at every start**
+  (`check_config_health`).
+- `secret_fields`, `secret_keys` and `passwords` now list every classified
+  secret (`SECRET_KEY`, `REFRESH_SECRET_KEY_OLD`, `EVENT_SIGNING_KEY`,
+  `SENTRY_DSN` added), so the issuer's debug dump redacts them too.
 - **Operator action required: any setting that contains `changethis` now
   refuses startup**, in every environment, including `local` and
   non-secret fields (`DB_USER=changethis_user`, `ACCESS_KEY_ID=changethis_hex_kid`).

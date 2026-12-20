@@ -9,7 +9,7 @@ from auth_sdk_m8.security.headers import (
     build_security_headers,
 )
 
-from .conftest import PROD_VALID_KEY, VALID_SETTINGS_KWARGS, IsolatedSettings
+from .conftest import PROD_KEYS, VALID_SETTINGS_KWARGS, IsolatedSettings
 
 _HARDENING_HEADERS = (
     "content-security-policy",
@@ -29,7 +29,7 @@ def _settings(**overrides) -> IsolatedSettings:
     ):
         for field in ("ACCESS_SECRET_KEY", "REFRESH_SECRET_KEY", "EVENT_SIGNING_KEY"):
             if field not in overrides:
-                kwargs[field] = PROD_VALID_KEY
+                kwargs[field] = PROD_KEYS[field]
     return IsolatedSettings(**kwargs)
 
 
