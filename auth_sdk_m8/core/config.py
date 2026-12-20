@@ -20,6 +20,7 @@ Usage::
     settings = Settings()
 """
 
+from collections.abc import Mapping
 from os import getenv
 from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Literal, Optional, Tuple
@@ -38,6 +39,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from auth_sdk_m8.core.config_health import check_config_health as check_config_health
+from auth_sdk_m8.core.placeholders import assert_no_placeholders
 from auth_sdk_m8.schemas.shared import ValidationConstants
 
 # ── Secret providers ──────────────────────────────────────────────────────────
@@ -658,6 +660,28 @@ class CommonSettings(BaseSettings):
 
     # ── Validators ────────────────────────────────────────────────────────────
 
+    # The placeholder rule (SV-D1) runs twice. The before pass sees the raw
+    # input from every source (kwargs, .env, the environment, *_FILE, the
+    # secrets directory, Vault), so the refusal is clear even where parsing
+    # would fail first. The after pass sees the final model, so it also
+    # catches a code default, in this class or a subclass.
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_placeholder_input(cls, data: Any) -> Any:
+        """Refuse a raw input value that contains the placeholder."""
+        if isinstance(data, Mapping):
+            assert_no_placeholders(data)
+        return data
+
+    @model_validator(mode="after")
+    def _refuse_placeholder_values(self) -> "CommonSettings":
+        """Refuse a final field value, code defaults included, with the placeholder."""
+        assert_no_placeholders(
+            {name: getattr(self, name) for name in type(self).model_fields}
+        )
+        return self
+
     @model_validator(mode="after")
     def _derive_auth_strict_mode(self) -> "CommonSettings":
         """Default AUTH_STRICT_MODE to the production gate when it is not set.
@@ -847,24 +871,16 @@ class CommonSettings(BaseSettings):
 
     @model_validator(mode="after")
     def enforce_secure_and_required_values(self) -> "CommonSettings":
-        """Ensure required fields are present and secrets are not defaults."""
-        insecure_default = "changethis"
+        """Ensure required fields are present and not empty.
+
+        The placeholder check that used to live here, an exact match on
+        ``secret_fields`` only, is replaced by the placeholder rule above,
+        which covers every field, nested value and source.
+        """
         for field_item in self.required_fields:
             val = getattr(self, field_item, None)
             if not val or (isinstance(val, str) and not val.strip()):
                 raise ValueError(f"'{field_item}' must be provided and not be empty.")
-        for field_item in self.secret_fields:
-            val = getattr(self, field_item, None)
-            if val is None:
-                continue
-            raw_val = (
-                val.get_secret_value() if hasattr(val, "get_secret_value") else val
-            )
-            if isinstance(raw_val, str) and raw_val.strip().lower() == insecure_default:
-                raise ValueError(
-                    f"Insecure default value for '{field_item}'. "
-                    "Set a strong unique value."
-                )
         return self
 
     @model_validator(mode="after")

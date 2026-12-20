@@ -720,14 +720,20 @@ What strict mode adds on top of the base `check_config_health` checks:
 
 ## Defaults by layer
 
-Security-critical settings and how they behave across the stack. **All `secret_fields` reject the
-literal `changethis` placeholder at startup** — a service with any modeled secret still at its
-placeholder fails closed immediately.
+Security-critical settings and how they behave across the stack. **Any value that contains
+`changethis` refuses startup** (case-insensitive, in every field, nested value and source, and in
+every environment), so a service with any setting still at its template placeholder fails closed
+immediately.
 
 **Boot-required conditions:**
 
-- Any modeled secret field set to `changethis` → `ValueError` at startup; never ship placeholder
-  values in a running deployment.
+- Any value that contains `changethis` → `ValueError` at startup. This covers every field, not
+  only secrets; nested values (mappings, lists, JSON text, models); every source (keyword
+  arguments, `.env`, the process environment, `<FIELD>_FILE`, the secrets directory, Vault) and
+  code defaults; and every environment, `local` included. Derived forms such as
+  `changethis_auth_user` count. The error names the field path
+  (`PRIVATE_API_CONSUMERS.media-service.secret`), never the value. The primitive is
+  `auth_sdk_m8.core.placeholders.find_placeholders`.
 - `EVENT_SIGNING_KEY` is required when `EVENT_SIGNING_ENABLED=true` (the default); boot fails
   without it.
 - `TOKEN_ISSUER` and `TOKEN_AUDIENCE` are required when `TOKEN_STRICT_VALIDATION=true` (the
@@ -1196,6 +1202,7 @@ auth_sdk_m8/
 │   ├── config_health.py # check_config_health — startup validation checks
 │   ├── consumer.py      # ConsumerAuthMixin — consumer introspection settings
 │   ├── exceptions.py    # InvalidToken, ConfigurationError
+│   ├── placeholders.py  # find_placeholders — the `changethis` rule (SV-D1)
 │   └── security.py      # ComSecurityHelper (legacy: PKCE, token hashing)
 ├── security/
 │   ├── factory.py            # build_access_validator() — settings-driven factory

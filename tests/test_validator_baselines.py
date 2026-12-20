@@ -23,22 +23,15 @@ import pytest
 from tests.conftest import VALID_SETTINGS_KWARGS, IsolatedSettings
 
 # ── changethis / placeholder rejection ───────────────────────────────────────
-# All four secret_fields must refuse the insecure-default placeholder.  The
-# specific error message varies (regex check fires before the insecure-default
-# check for strongly-typed fields) — either "Insecure default" or the regex
-# failure message is acceptable; what matters is that an exception is raised.
+# Every field refuses the placeholder (SV-D1). The placeholder rule runs
+# before every other validator, so the message is always the placeholder one
+# and names the field. tests/test_placeholders.py covers the rule in full.
 
 
-@pytest.mark.parametrize(
-    "field,match",
-    [
-        ("DB_PASSWORD", "Insecure default|strong password"),
-        ("REDIS_PASSWORD", "Insecure default|strong password"),
-    ],
-)
-def test_changethis_rejected_for_password_fields(field: str, match: str) -> None:
+@pytest.mark.parametrize("field", ["DB_PASSWORD", "REDIS_PASSWORD"])
+def test_changethis_rejected_for_password_fields(field: str) -> None:
     """Password fields must not accept the 'changethis' placeholder."""
-    with pytest.raises(Exception, match=match):
+    with pytest.raises(Exception, match=f"Placeholder value 'changethis' in {field}"):
         IsolatedSettings(**{**VALID_SETTINGS_KWARGS, field: "changethis"})
 
 
@@ -48,12 +41,12 @@ def test_changethis_rejected_for_password_fields(field: str, match: str) -> None
 )
 def test_changethis_rejected_for_secret_key_fields(field: str) -> None:
     """Secret-key fields must not accept the 'changethis' placeholder."""
-    with pytest.raises(Exception, match="valid secret key|Insecure default"):
+    with pytest.raises(Exception, match=f"Placeholder value 'changethis' in {field}"):
         IsolatedSettings(**{**VALID_SETTINGS_KWARGS, field: "changethis"})
 
 
-def test_insecure_default_branch_is_operator_actionable() -> None:
-    """The 'Insecure default' message must name the affected field clearly."""
+def test_placeholder_refusal_is_operator_actionable() -> None:
+    """The placeholder refusal names the field, even one outside secret_fields."""
 
     class _PlainSecretSettings(IsolatedSettings):
         CUSTOM_TOKEN: Optional[str] = None
@@ -65,8 +58,7 @@ def test_insecure_default_branch_is_operator_actionable() -> None:
     with pytest.raises(Exception) as exc_info:
         _PlainSecretSettings(**{**VALID_SETTINGS_KWARGS, "CUSTOM_TOKEN": "changethis"})
     msg = str(exc_info.value)
-    assert "Insecure default" in msg
-    assert "CUSTOM_TOKEN" in msg
+    assert "Placeholder value 'changethis' in CUSTOM_TOKEN" in msg
 
 
 # ── password strength validation ──────────────────────────────────────────────
