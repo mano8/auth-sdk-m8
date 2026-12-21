@@ -8,7 +8,7 @@ annotated-doc==0.0.4
     # via fastapi
 annotated-types==0.7.0
     # via pydantic
-anyio[trio]==4.14.1
+anyio[trio]==4.16.0
     # via
     #   auth-sdk-m8 (pyproject.toml)
     #   httpx
@@ -30,7 +30,7 @@ cachecontrol[filecache]==0.14.4
     # via
     #   cachecontrol
     #   pip-audit
-certifi==2026.6.17
+certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
@@ -49,13 +49,13 @@ cyclonedx-python-lib==11.11.0
     # via pip-audit
 defusedxml==0.7.1
     # via py-serializable
-dnspython==2.8.0
+dnspython==2.9.2
     # via email-validator
 email-validator==2.3.0
     # via auth-sdk-m8 (pyproject.toml)
 fastapi==0.141.1
     # via auth-sdk-m8 (pyproject.toml)
-filelock==3.32.0
+filelock==4.7.0
     # via cachecontrol
 greenlet==3.5.6
     # via sqlalchemy
@@ -88,7 +88,7 @@ markdown-it-py==4.2.0
     # via rich
 mdurl==0.1.2
     # via markdown-it-py
-msgpack==1.2.1
+msgpack==1.2.4
     # via cachecontrol
 mypy==2.3.1
     # via auth-sdk-m8 (pyproject.toml)
@@ -224,7 +224,7 @@ typing-inspection==0.4.2
     #   fastapi
     #   pydantic
     #   pydantic-settings
-urllib3==2.7.0
+urllib3==2.8.1
     # via requests
 
 # The following packages are considered to be unsafe in a requirements file:
