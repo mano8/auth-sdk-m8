@@ -739,6 +739,83 @@ immediately.
 - `TOKEN_ISSUER` and `TOKEN_AUDIENCE` are required when `TOKEN_STRICT_VALIDATION=true` (the
   default); boot fails without them.
 - `ACCESS_PUBLIC_KEY_FILE` or `JWKS_URI` is required with `RS256`/`ES256`; no implicit fallback.
+- Every field meets its **validation class** (below); every secret value of a service is
+  distinct from its other secrets; and plain `http://` to a dotted host needs
+  `ALLOW_INTERNAL_HTTP=true`.
+
+**Validation classes (`auth_sdk_m8.core.setting_classes`).** Every own field of `CommonSettings`,
+`ConsumerAuthMixin` and `ObservabilitySettingsMixin` declares exactly one class in its annotation
+(`Annotated[SecretStr, secret_transport()]`), and the class carries the check. Every string class
+also refuses NUL and other control characters, and a blank optional value reads as unset.
+
+| Class | Rule | Fields (examples) |
+| --- | --- | --- |
+| `secret.transport` | 32–4096 chars from `A-Z a-z 0-9 . _ ~ -`, with an upper, a lower, a digit and one of `. _ ~ -` | `ACCESS_SECRET_KEY`, `REFRESH_SECRET_KEY`(`_OLD`), `EVENT_SIGNING_KEY`, `SECRET_KEY`, `PRIVATE_API_SECRET` |
+| `secret.password` | 8–1024 chars, upper, lower, digit, special; no whitespace, `$`, `#`, quotes or backslash | `DB_PASSWORD`, `REDIS_PASSWORD` |
+| `secret.material` | a declared format | `SENTRY_DSN` (`http(s)://key@host/project`, now a `SecretStr`) |
+| `identifier` | a pattern per kind | `PROJECT_NAME`, `STACK_NAME`, `DB_USER`, `ACCESS_KEY_ID`, `TOKEN_ISSUER`/`TOKEN_AUDIENCE` (a URL or a plain name) |
+| `url` | `http`/`https`, a host, no userinfo, no fragment; plain `http` only to a single-label name, `localhost`, `*.localhost` or loopback unless `ALLOW_INTERNAL_HTTP=true` | `JWKS_URI`, `INTROSPECTION_URL`, `FRONTEND_HOST`, `BACKEND_HOST` |
+| `host` | host name, `localhost` or IPv4 (optional port) | `DOMAIN`, `DB_HOST`, `REDIS_HOST`, `SMTP_HOST` |
+| `path` | absolute, normalized | `ACCESS_*_KEY_FILE`, `REDIS_SSL_*` |
+| `number` | explicit bounds | `ACCESS_TOKEN_EXPIRE_MINUTES` 1–1440, `REFRESH_TOKEN_EXPIRE_MINUTES` 1–525600, `JWKS_CACHE_TTL_SECONDS` 1–86400, `HSTS_MAX_AGE` 0–63072000, ports 1–65535 |
+| `enum` | a closed set | `ACCESS_TOKEN_ALGORITHM` (`HS256`, `RS256`, `ES256`; never `none`), `DB_ENGINE` (`InnoDB`), `DB_CHARSET` (`utf8mb4`) |
+| `text` | printable, bounded; header values header-safe | `CONTENT_SECURITY_POLICY`, `PERMISSIONS_POLICY`, `REFERRER_POLICY` |
+| `structured` | a list whose entries are checked | `ALLOWED_HOSTS`, `OAUTH_ALLOWED_REDIRECT_*`, `METRICS_GROUPS` (the six group names) |
+| `bool` | the type | every flag |
+
+`secret_fields`, `secret_keys` and `passwords` stay for compatibility and equal the
+classification. A subclass that adds a field declares its class the same way; a subclass secret
+joins the distinctness check automatically.
+
+**Unknown keys (`auth_sdk_m8.core.env_keys`).** `CommonSettings` declares `extra="forbid"`, which
+refuses an undeclared key in a dotenv file, the init arguments or Vault. pydantic-settings never
+checks the process environment, which is how compose passes an `env_file` to a container, so a
+mistyped key there used to be dropped and its setting fell back to the default. At every start
+`CommonSettings` now refuses a process-environment key that is not declared and either shares the
+first `_` token of a declared field (`REDIS_PASSWROD`, `DB_PASSWD`) or is within two edits of a
+field, its `<FIELD>_FILE` form or a Vault key (`ACESS_SECRET_KEY`, `ENVIRONMNT`, `VAULT_ADR`). The
+error names each key and the nearest setting, never a value. Always allowed:
+
+- a declared field (any case, unless the class sets `case_sensitive`; `env_prefix` and aliases
+  are honoured);
+- `<FIELD>_FILE`, only while the class keeps the `_FILE` source. A subclass that replaces
+  `settings_customise_sources` without it sets `SECRET_FILE_SOURCE = False`, and such a key is
+  then refused instead of ignored;
+- `SECRET_PROVIDER`, `VAULT_ADDR` and `VAULT_TOKEN`, which are classified: `SECRET_PROVIDER` is
+  `env` or `vault`; `VAULT_ADDR` is a `url` (plain `http` to a dotted host needs
+  `ALLOW_INTERNAL_HTTP=true` in the process environment itself, since Vault is read before the
+  settings files); `VAULT_TOKEN` (or `/run/secrets/vault_token`) is a `secret.transport`. They
+  are checked before Vault is contacted;
+- `SESSION_MANAGER` and `EMAIL`, which desktop sessions and git set;
+- keys under the class's `RESERVED_ENV_PREFIXES`, for test or tooling keys in a settings
+  namespace (`RESERVED_ENV_PREFIXES = ("MEDIA_TEST_",)`). No field may start with one.
+
+A key outside every namespace and more than two edits from every setting (`PATH`, `FOO=1`) is
+not a typo of a setting and is ignored, as before.
+
+**Settings audit (`auth_sdk_m8.testing.settings_audit`).** Every service runs it over its own
+settings class in its test suite:
+
+```python
+from auth_sdk_m8.testing.settings_audit import assert_settings_audit
+
+
+def test_settings_audit() -> None:
+    # VALID_SETTINGS_KWARGS: keyword arguments that build a valid instance.
+    assert_settings_audit(Settings, VALID_SETTINGS_KWARGS)
+```
+
+It fails on: a field with no class or several (`classification`); a secret-class field that is
+not a `SecretStr` (`secret-type`); `secret_fields`/`secret_keys`/`passwords` that differ from the
+classification (`secret-lists`); a secret visible in `repr`, `str` or a dump (`redaction`); two
+secrets sharing a value (`distinct`); a malicious vector of a field's class that is accepted
+(`vector`); a refusal that repeats the refused value (`echo`); a process-environment key refused
+or allowed against its vector (`environment`); and a field under a reserved prefix
+(`reserved-prefix`). The vectors are published as `auth_sdk_m8/testing/settings_vectors.json`
+(`load_settings_vectors()`): placeholder variants for every class, plus per class oversize values,
+NUL/CR/LF, shell metacharacters, `file:`/`javascript:`/userinfo/fragment URLs, path traversal,
+out-of-range numbers and `none`. Its `environment` section (`load_environment_vectors()`) holds
+typo forms derived from the class's own fields, `_FILE`, host, Vault and residual keys.
 
 | Setting | SDK default | `local` / dev | fa-auth-m8 `hardened_m8` | fastapi-m8 consumer | Production overlay |
 | --- | --- | --- | --- | --- | --- |
@@ -854,7 +931,7 @@ for Chrome extensions or native-app OAuth clients.
 | `OAUTH_ALLOWED_REDIRECT_PREFIXES` | `[]` | Optional full-URI allowlist for operator-controlled extension binding. Empty = open public-client model (any extension with the correct scheme). |
 | `CORS_ALLOWED_ORIGIN_SCHEMES` | `[]` | URI scheme prefixes allowed as `Origin` in CORS preflight requests. Required for Chrome extension `fetch()` calls. |
 | `ALLOWED_HOSTS` | `None` | Comma-separated list of accepted `Host` header values for Starlette `TrustedHostMiddleware`. `None` disables host-header checking. Checked at startup by `check_config_health`: missing in production → warning; missing under `STRICT_PRODUCTION_MODE` or containing `'*'` under strict → fatal. |
-| `ALLOW_INTERNAL_HTTP` | `False` | Break-glass opt-in: allow `JWKS_URI` and `INTROSPECTION_URL` to use plain `http://` in staging/production when all inter-service traffic is confined to a trusted internal Docker network. Without this flag, `http://` in those fields produces a warning in staging/production and a fatal in strict mode. |
+| `ALLOW_INTERNAL_HTTP` | `False` | Break-glass opt-in for plain `http://`. At settings time it admits plain `http://` to a **dotted** host on any `url`-class field (a single-label service name, `localhost`, `*.localhost` or loopback needs no opt-in). In staging/production it also allows `JWKS_URI` and `INTROSPECTION_URL` over `http://`; without it those produce a warning, fatal in strict mode. While it is `true`, `check_config_health` logs a warning at every start. |
 
 Both settings accept comma-separated strings from env vars:
 
@@ -1203,6 +1280,7 @@ auth_sdk_m8/
 │   ├── consumer.py      # ConsumerAuthMixin — consumer introspection settings
 │   ├── exceptions.py    # InvalidToken, ConfigurationError
 │   ├── placeholders.py  # find_placeholders — the `changethis` rule (SV-D1)
+│   ├── setting_classes.py # validation classes per settings field (SV-D2)
 │   └── security.py      # ComSecurityHelper (legacy: PKCE, token hashing)
 ├── security/
 │   ├── factory.py            # build_access_validator() — settings-driven factory

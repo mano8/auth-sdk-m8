@@ -21,10 +21,10 @@ from auth_sdk_m8.core.config import (
 )
 from auth_sdk_m8.core.exceptions import ConfigurationError
 from tests.conftest import (
-    PROD_VALID_KEY,
+    PROD_KEYS,
     RSA_PRIVATE_PEM,
     RSA_PUBLIC_PEM,
-    VALID_PASSWORD,
+    VALID_REDIS_PASSWORD,
     VALID_SETTINGS_KWARGS,
     IsolatedSettings,
 )
@@ -102,7 +102,7 @@ def test_parse_cors_strips_trailing_slash() -> None:
 
 
 def test_parse_cors_invalid_origin() -> None:
-    with pytest.raises(ValueError, match="Invalid host"):
+    with pytest.raises(ValueError, match="Invalid origin"):
         parse_cors("not-a-url")
 
 
@@ -187,8 +187,8 @@ def test_guard_blocks_known_dev_key_in_production() -> None:
         **VALID_SETTINGS_KWARGS,
         "ENVIRONMENT": "production",
         # Use prod-safe key everywhere *except* the one we want to test.
-        "ACCESS_SECRET_KEY": PROD_VALID_KEY,
-        "REFRESH_SECRET_KEY": PROD_VALID_KEY,
+        "ACCESS_SECRET_KEY": PROD_KEYS["ACCESS_SECRET_KEY"],
+        "REFRESH_SECRET_KEY": PROD_KEYS["REFRESH_SECRET_KEY"],
         # Deliberately leave EVENT_SIGNING_KEY as VALID_KEY (a known dev key).
         "EVENT_SIGNING_KEY": VALID_SETTINGS_KWARGS["EVENT_SIGNING_KEY"],
     }
@@ -205,8 +205,8 @@ def test_guard_blocks_known_dev_key_in_strict_mode() -> None:
         "ENVIRONMENT": "local",
         "STRICT_PRODUCTION_MODE": True,
         "ACCESS_SECRET_KEY": VALID_KEY,  # dev placeholder
-        "REFRESH_SECRET_KEY": PROD_VALID_KEY,
-        "EVENT_SIGNING_KEY": PROD_VALID_KEY,
+        "REFRESH_SECRET_KEY": PROD_KEYS["REFRESH_SECRET_KEY"],
+        "EVENT_SIGNING_KEY": PROD_KEYS["EVENT_SIGNING_KEY"],
     }
     with pytest.raises(Exception, match="well-known development key"):
         IsolatedSettings(**kwargs)
@@ -217,9 +217,9 @@ def test_guard_allows_prod_safe_key_in_production() -> None:
     kwargs = {
         **VALID_SETTINGS_KWARGS,
         "ENVIRONMENT": "production",
-        "ACCESS_SECRET_KEY": PROD_VALID_KEY,
-        "REFRESH_SECRET_KEY": PROD_VALID_KEY,
-        "EVENT_SIGNING_KEY": PROD_VALID_KEY,
+        "ACCESS_SECRET_KEY": PROD_KEYS["ACCESS_SECRET_KEY"],
+        "REFRESH_SECRET_KEY": PROD_KEYS["REFRESH_SECRET_KEY"],
+        "EVENT_SIGNING_KEY": PROD_KEYS["EVENT_SIGNING_KEY"],
     }
     s = IsolatedSettings(**kwargs)
     assert s.ENVIRONMENT == "production"
@@ -230,9 +230,9 @@ def test_guard_skips_none_fields_in_production() -> None:
     kwargs = {
         **VALID_SETTINGS_KWARGS,
         "ENVIRONMENT": "production",
-        "ACCESS_SECRET_KEY": PROD_VALID_KEY,
-        "REFRESH_SECRET_KEY": PROD_VALID_KEY,
-        "EVENT_SIGNING_KEY": PROD_VALID_KEY,
+        "ACCESS_SECRET_KEY": PROD_KEYS["ACCESS_SECRET_KEY"],
+        "REFRESH_SECRET_KEY": PROD_KEYS["REFRESH_SECRET_KEY"],
+        "EVENT_SIGNING_KEY": PROD_KEYS["EVENT_SIGNING_KEY"],
         # Null out the optional key — guard must not crash on None.
         "EVENT_SIGNING_ENABLED": False,
         # Override to None after disabling (validator allows None when disabled)
@@ -969,7 +969,9 @@ def test_strict_mode_partial_wildcard_cors_is_fatal() -> None:
 )
 def test_backend_cors_origins_rejects_wildcard(origins: str) -> None:
     """parse_cors is the real control: a '*' never passes BACKEND_CORS_ORIGINS."""
-    with pytest.raises(ValueError, match="Invalid host in BACKEND_CORS_ORIGINS"):
+    with pytest.raises(
+        ValueError, match="Invalid origin in BACKEND_CORS_ORIGINS at entry"
+    ):
         IsolatedSettings(**{**VALID_SETTINGS_KWARGS, "BACKEND_CORS_ORIGINS": origins})
 
 
@@ -1370,7 +1372,7 @@ def test_file_secret_source_end_to_end_overrides_env(
 ) -> None:
     """A `*_FILE` mount overrides a plaintext env value for the same field."""
     secret = tmp_path / "redis_password"
-    secret.write_text(f"{VALID_PASSWORD}\n", encoding="utf-8")
+    secret.write_text(f"{VALID_REDIS_PASSWORD}\n", encoding="utf-8")
 
     class FileSettings(CommonSettings):
         model_config = SettingsConfigDict(env_file=None)
@@ -1383,7 +1385,7 @@ def test_file_secret_source_end_to_end_overrides_env(
 
     settings = FileSettings()  # type: ignore[call-arg]
     assert settings.REDIS_PASSWORD is not None
-    assert settings.REDIS_PASSWORD.get_secret_value() == VALID_PASSWORD
+    assert settings.REDIS_PASSWORD.get_secret_value() == VALID_REDIS_PASSWORD
 
 
 def test_file_secret_source_missing_file_fails_construction(
@@ -1406,6 +1408,10 @@ def test_file_secret_source_missing_file_fails_construction(
 
 
 # ── CommonSettings.settings_customise_sources ─────────────────────────────────
+
+# Vault tokens in the secret.transport form (SV-Q4 classifies VAULT_TOKEN).
+_VAULT_TOKEN = "hvs.Vaultenv-1234_VTK-abcdef-ghijkl-mnopqr"
+_VAULT_FILE_TOKEN = "hvs.Vaultfile-5678_VTF-abcdef-ghijkl-mnopqr"
 
 
 def test_common_settings_customise_sources_no_vault(
@@ -1431,7 +1437,7 @@ def test_common_settings_customise_sources_vault(
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("SECRET_PROVIDER", "vault")
     monkeypatch.setenv("VAULT_ADDR", "http://vault:8200")
-    monkeypatch.setenv("VAULT_TOKEN", "mytoken")
+    monkeypatch.setenv("VAULT_TOKEN", _VAULT_TOKEN)
 
     mock_hvac = MagicMock()
     mock_hvac.Client.return_value = MagicMock()
@@ -1465,7 +1471,7 @@ def test_common_settings_customise_sources_vault_token_from_file(
     ):
         mock_path_instance = MagicMock()
         mock_path_instance.is_file.return_value = True
-        mock_path_instance.read_text.return_value = "file-token"
+        mock_path_instance.read_text.return_value = _VAULT_FILE_TOKEN
         mock_path_cls.return_value = mock_path_instance
 
         sources = CommonSettings.settings_customise_sources(
@@ -1750,7 +1756,7 @@ def _docs_settings(**overrides) -> IsolatedSettings:
     ):
         for field in ("ACCESS_SECRET_KEY", "REFRESH_SECRET_KEY", "EVENT_SIGNING_KEY"):
             if field not in overrides:
-                kwargs[field] = PROD_VALID_KEY
+                kwargs[field] = PROD_KEYS[field]
     return IsolatedSettings(**kwargs)
 
 

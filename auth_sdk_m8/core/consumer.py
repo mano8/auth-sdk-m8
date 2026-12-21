@@ -10,9 +10,11 @@ Example::
         ...
 """
 
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import BaseModel, HttpUrl, SecretStr, model_validator
+
+from auth_sdk_m8.core.setting_classes import secret_transport, url
 
 
 class ConsumerAuthMixin(BaseModel):
@@ -22,8 +24,11 @@ class ConsumerAuthMixin(BaseModel):
     ``AUTH_SERVICE_ROLE`` and ``is_stateful``).
     """
 
-    INTROSPECTION_URL: Optional[HttpUrl] = None
-    PRIVATE_API_SECRET: Optional[SecretStr] = None
+    INTROSPECTION_URL: Annotated[Optional[HttpUrl], url(optional=True)] = None
+    # The consumer half of the private-API secret pair (SV-D4).
+    PRIVATE_API_SECRET: Annotated[
+        Optional[SecretStr], secret_transport(optional=True)
+    ] = None
 
     @model_validator(mode="after")
     def _require_introspection_for_stateful_consumer(self) -> "ConsumerAuthMixin":
