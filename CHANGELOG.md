@@ -11,6 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-21
+
+Minor release with one fail-closed change: an empty `ALLOWED_HOSTS` refuses
+startup under `ENVIRONMENT=production`, not only under
+`STRICT_PRODUCTION_MODE`. The API is unchanged. Check that every production
+service sets `ALLOWED_HOSTS` before moving its floor to `3.6.0`. Consumers pick
+it up through `fastapi-m8` `4.9.0`, which ships `3.5.0` and `3.6.0` together.
+
 ### Security
 
 - **Operator action required: an empty `ALLOWED_HOSTS` refuses startup in
