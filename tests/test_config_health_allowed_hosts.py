@@ -126,12 +126,25 @@ def test_local_empty_strict_raises() -> None:
     assert warnings == []
 
 
-def test_prod_empty_warns() -> None:
-    """production + empty ALLOWED_HOSTS (no strict) → warning only."""
-    settings = _H(ALLOWED_HOSTS=None)
+@pytest.mark.parametrize("hosts", [None, []])
+def test_prod_empty_is_fatal_without_strict(hosts: list[str] | None) -> None:
+    """production + empty ALLOWED_HOSTS → fatal even without strict (R10)."""
+    settings = _H(ALLOWED_HOSTS=hosts)
     fatal, warnings = _check_allowed_hosts_config(settings, "production", False)
+    assert fatal == [
+        "CONFIG: ALLOWED_HOSTS is not configured — "
+        "set ALLOWED_HOSTS to restrict accepted Host headers in production."
+    ]
+    assert warnings == []
+
+
+@pytest.mark.parametrize("env", ["local", "development", "staging"])
+def test_non_prod_empty_without_strict_is_noop(env: str) -> None:
+    """Outside production, without strict, an empty ALLOWED_HOSTS is allowed."""
+    settings = _H(ALLOWED_HOSTS=None)
+    fatal, warnings = _check_allowed_hosts_config(settings, env, False)
     assert fatal == []
-    assert any("ALLOWED_HOSTS" in w for w in warnings)
+    assert warnings == []
 
 
 def test_prod_empty_strict_raises() -> None:
@@ -209,8 +222,8 @@ def test_integration_local_no_hosts_clean() -> None:
     assert not any("ALLOWED_HOSTS" in c for c in log.criticals)
 
 
-def test_integration_prod_no_hosts_warns() -> None:
-    """Production + no ALLOWED_HOSTS (non-strict) → warning emitted."""
+def test_integration_prod_no_hosts_fatal() -> None:
+    """Production + no ALLOWED_HOSTS (non-strict) → ConfigurationError (R10)."""
     settings = _base(
         ENVIRONMENT="production",
         ALLOWED_HOSTS=None,
@@ -221,9 +234,10 @@ def test_integration_prod_no_hosts_warns() -> None:
         TOKEN_AUDIENCE="https://api.example.com",
     )
     log = _MinimalLogger()
-    check_config_health(settings, log)
-    assert any("ALLOWED_HOSTS" in w for w in log.warnings)
-    assert not any("ALLOWED_HOSTS" in c for c in log.criticals)
+    with pytest.raises(ConfigurationError):
+        check_config_health(settings, log)
+    assert any("ALLOWED_HOSTS" in c for c in log.criticals)
+    assert not any("ALLOWED_HOSTS" in w for w in log.warnings)
 
 
 def test_integration_strict_no_hosts_fatal() -> None:

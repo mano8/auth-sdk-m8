@@ -11,6 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Security
+
+- **Operator action required: an empty `ALLOWED_HOSTS` refuses startup in
+  production** (red-team `R10`). `check_config_health` reported it as a
+  warning under `ENVIRONMENT=production` and as fatal only under
+  `STRICT_PRODUCTION_MODE`, so a production service could start with no
+  `Host` header validation. It is now fatal in production too. Set
+  `ALLOWED_HOSTS` to the host names the service answers, for example
+  `api.example.com,auth_user_service`. `local`, `development` and `staging`
+  without `STRICT_PRODUCTION_MODE` are unchanged.
+
 ## [3.5.0] - 2026-12-21
 
 Minor release: every SDK setting has a validation class, the `changethis`

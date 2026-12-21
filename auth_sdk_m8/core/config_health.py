@@ -332,9 +332,9 @@ def _check_allowed_hosts_config(
 
     Rules:
     - Settings type without the attribute → no-op (backward-compatible).
-    - local + not strict → no-op regardless of value.
-    - prod + empty/None → warning (operator should restrict Host headers).
-    - strict + empty/None → fatal.
+    - not production + not strict → no-op regardless of value.
+    - production or strict + empty/None → fatal: a production service never
+      starts without Host validation (red-team R10).
     - strict + ``"*"`` in list → fatal (wildcard defeats the control).
     """
     if not hasattr(settings, "ALLOWED_HOSTS"):
@@ -349,11 +349,10 @@ def _check_allowed_hosts_config(
             "STRICT_PRODUCTION_MODE — specify explicit host names instead."
         )
     if not hosts and (strict or is_prod):
-        msg = (
+        fatal.append(
             "CONFIG: ALLOWED_HOSTS is not configured — "
             "set ALLOWED_HOSTS to restrict accepted Host headers in production."
         )
-        (fatal if strict else warnings).append(msg)
     return fatal, warnings
 
 

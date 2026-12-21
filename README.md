@@ -383,8 +383,7 @@ Checks performed:
 | `STRICT_PRODUCTION_MODE=true` with wildcard `*` in `ALLOWED_ORIGINS` | **fatal** |
 | `STRICT_PRODUCTION_MODE=true` with `SESSION_COOKIE_SECURE=false` outside `local` | **fatal** |
 | `ENVIRONMENT=production` with `TOKEN_ISSUER` or `TOKEN_AUDIENCE` unset | warning (fatal under `STRICT_PRODUCTION_MODE`) |
-| `ALLOWED_HOSTS` not configured in `ENVIRONMENT=production` | warning |
-| `ALLOWED_HOSTS` not configured under `STRICT_PRODUCTION_MODE` | **fatal** |
+| `ALLOWED_HOSTS` not configured in `ENVIRONMENT=production` or under `STRICT_PRODUCTION_MODE` | **fatal** |
 | `ALLOWED_HOSTS` contains wildcard `'*'` under `STRICT_PRODUCTION_MODE` | **fatal** |
 | `JWKS_URI` / `INTROSPECTION_URL` using `http://` in `staging`/`production` | warning (fatal under `STRICT_PRODUCTION_MODE`) |
 | `JWKS_URI` / `INTROSPECTION_URL` using `http://` with `ALLOW_INTERNAL_HTTP=true` | allowed (break-glass opt-in) |
@@ -711,7 +710,7 @@ What strict mode adds on top of the base `check_config_health` checks:
 - Wildcard `*` in `ALLOWED_ORIGINS` → **fatal**
 - `SESSION_COOKIE_SECURE=false` outside `ENVIRONMENT=local` → **fatal**
 - `TOKEN_ISSUER` or `TOKEN_AUDIENCE` not set in production → **fatal** (base: warning)
-- `ALLOWED_HOSTS` not configured → **fatal** (base: warning in production only)
+- `ALLOWED_HOSTS` not configured → **fatal** (base: fatal in production only)
 - `ALLOWED_HOSTS` contains wildcard `'*'` → **fatal**
 - `JWKS_URI` / `INTROSPECTION_URL` using `http://` in `staging`/`production` → **fatal** (base: warning; bypass with `ALLOW_INTERNAL_HTTP=true`)
 - An effective `fail_open` degradation mode (only possible with an explicit `AUTH_STRICT_MODE=false`) → **fatal** (base: warning in production)
@@ -827,7 +826,7 @@ typo forms derived from the class's own fields, `_FILE`, host, Vault and residua
 | `EVENT_SIGNING_KEY` | `None` | **required** when signing enabled; boot fails without it | `changethis` → fatal at startup | inherited | non-placeholder required |
 | `ENVIRONMENT` | `local` | `local` | `local` | `local` | `production` (overlay) |
 | `STRICT_PRODUCTION_MODE` | `false` | `false` | `false` | `false` | `true` (overlay) |
-| `ALLOWED_HOSTS` | `None` | no host check | `None` — Traefik host rules are primary in this stack | `None` | **required**; strict fatal if unset |
+| `ALLOWED_HOSTS` | `None` | no host check | `None` — Traefik host rules are primary in this stack | `None` | **required**; fatal if unset in production |
 | `ALLOWED_ORIGINS` | `["http://localhost:8080"]` | any | localhost allowed | localhost allowed | no `localhost` (prod fatal) |
 | `SET_DOCS` / `SET_OPEN_API` | `true` | on | on | on | **off** (gated in production) |
 | `SERVE_DOCS_IN_PRODUCTION` | `false` | N/A | N/A | N/A | explicit opt-in to publish docs in prod |
@@ -930,7 +929,7 @@ for Chrome extensions or native-app OAuth clients.
 | `OAUTH_ALLOWED_REDIRECT_SCHEMES` | `["chrome-extension://"]` | URI schemes accepted as `redirect_target` at the login-URL endpoint. `http://` and `https://` are always hard-rejected regardless of this list. |
 | `OAUTH_ALLOWED_REDIRECT_PREFIXES` | `[]` | Optional full-URI allowlist for operator-controlled extension binding. Empty = open public-client model (any extension with the correct scheme). |
 | `CORS_ALLOWED_ORIGIN_SCHEMES` | `[]` | URI scheme prefixes allowed as `Origin` in CORS preflight requests. Required for Chrome extension `fetch()` calls. |
-| `ALLOWED_HOSTS` | `None` | Comma-separated list of accepted `Host` header values for Starlette `TrustedHostMiddleware`. `None` disables host-header checking. Checked at startup by `check_config_health`: missing in production → warning; missing under `STRICT_PRODUCTION_MODE` or containing `'*'` under strict → fatal. |
+| `ALLOWED_HOSTS` | `None` | Comma-separated list of accepted `Host` header values for Starlette `TrustedHostMiddleware`. `None` disables host-header checking. Checked at startup by `check_config_health`: missing in production or under `STRICT_PRODUCTION_MODE`, or containing `'*'` under strict → fatal. |
 | `ALLOW_INTERNAL_HTTP` | `False` | Break-glass opt-in for plain `http://`. At settings time it admits plain `http://` to a **dotted** host on any `url`-class field (a single-label service name, `localhost`, `*.localhost` or loopback needs no opt-in). In staging/production it also allows `JWKS_URI` and `INTROSPECTION_URL` over `http://`; without it those produce a warning, fatal in strict mode. While it is `true`, `check_config_health` logs a warning at every start. |
 
 Both settings accept comma-separated strings from env vars:
