@@ -11,6 +11,50 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-21
+
+Minor release: every SDK setting has a validation class, the `changethis`
+placeholder and mistyped environment keys refuse startup, `AUTH_STRICT_MODE`
+follows the production gate, and a new `issuer` extra adds the issuer
+compatibility verdict and `/meta` client. The API is additive, but a
+deployment that starts on `3.4.1` can refuse to start on `3.5.0`: work through
+*Operator action before upgrading* first. Consumers pick it up through
+`fastapi-m8` `4.9.0`.
+
+### Operator action before upgrading
+
+Check each item against every env file and secret source of a service before
+moving its floor to `3.5.0`. *Security* and *Changed* below give the full
+rules.
+
+1. **Remove every `changethis` placeholder**, derived forms included
+   (`DB_USER=changethis_user`), from every setting, in every environment.
+2. **Make every secret meet its class.** The signing keys, `SECRET_KEY` and
+   `PRIVATE_API_SECRET` are 32–4096 characters from `A-Z a-z 0-9 . _ ~ -`
+   with an upper, a lower, a digit and one of `. _ ~ -`. `DB_PASSWORD` and
+   `REDIS_PASSWORD` hold no whitespace, `$`, `#`, quotes or backslash. Every
+   secret of a service is distinct from the others.
+3. **Set `ALLOW_INTERNAL_HTTP=true`** where `JWKS_URI`, `INTROSPECTION_URL`,
+   `FRONTEND_HOST`, `BACKEND_HOST` or `VAULT_ADDR` uses plain `http://` to a
+   dotted host, or move it to `https`. A single-label service name,
+   `localhost` and loopback need nothing.
+4. **Rename or remove undeclared environment keys** in a setting's namespace
+   or within two edits of a setting (`DB_PASSWD`, `ACESS_SECRET_KEY`). A test
+   suite declares its own prefixes in `RESERVED_ENV_PREFIXES`.
+5. **With Vault:** `SECRET_PROVIDER` is `env` or `vault`, and `VAULT_TOKEN`
+   has the transport form above. A legacy `s.` token or a dev-mode `root`
+   token is refused.
+6. **In production or under `STRICT_PRODUCTION_MODE`, `AUTH_STRICT_MODE` now
+   defaults to `true`:** a Redis outage answers 503 on rate-limited routes.
+   To keep per-control modes, set `AUTH_STRICT_MODE=false`; a control then
+   left `fail_open` is fatal under `STRICT_PRODUCTION_MODE` and a warning in
+   production. Under `STRICT_PRODUCTION_MODE`, a `*` in `FRONTEND_HOST` is
+   fatal.
+7. **Code changes:** read `SENTRY_DSN` with `.get_secret_value()`; pass
+   `allow_insecure=True` to a `JwksKeyResolver` built directly with an
+   `http://` URI; a subclass that replaces `settings_customise_sources`
+   without the `_FILE` source sets `SECRET_FILE_SOURCE = False`.
+
 ### Added
 
 - **Validation classes for settings fields (`auth_sdk_m8.core.setting_classes`,
