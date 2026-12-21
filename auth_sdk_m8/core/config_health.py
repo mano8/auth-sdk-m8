@@ -58,16 +58,10 @@ def _check_jwt_config(
     return fatal, warnings
 
 
-def _check_role_config(
-    algo: str,
-    role: str,
-    priv_key_file: str | None,
-    jwks_uri: str | None,
-    settings: _SettingsProto,
-    strict: bool,
-) -> tuple[list[str], list[str]]:
+def _key_material_findings(
+    algo: str, role: str, priv_key_file: str | None
+) -> list[str]:
     fatal: list[str] = []
-    warnings: list[str] = []
     if role == "consumer" and priv_key_file:
         fatal.append(
             "CONFIG: AUTH_SERVICE_ROLE=consumer services must not hold a "
@@ -80,6 +74,32 @@ def _check_role_config(
             "ACCESS_PRIVATE_KEY_FILE — issuers must hold the signing key "
             "to issue tokens."
         )
+    return fatal
+
+
+def _stateless_consumer_db_warnings(settings: _SettingsProto) -> list[str]:
+    db_host: str = getattr(settings, "DB_HOST", "") or ""
+    if not db_host:
+        return []
+    return [
+        "CONFIG: AUTH_SERVICE_ROLE=consumer with TOKEN_MODE=stateless "
+        f"but DB_HOST={db_host!r} is set — "
+        "consumer services in stateless mode typically do not require a "
+        "database. Remove DB_* settings if this service does not use the "
+        "database directly."
+    ]
+
+
+def _check_role_config(
+    algo: str,
+    role: str,
+    priv_key_file: str | None,
+    jwks_uri: str | None,
+    settings: _SettingsProto,
+    strict: bool,
+) -> tuple[list[str], list[str]]:
+    fatal = _key_material_findings(algo, role, priv_key_file)
+    warnings: list[str] = []
     if role == "issuer" and jwks_uri:
         msg = (
             "CONFIG: AUTH_SERVICE_ROLE=issuer has JWKS_URI set — issuers "
@@ -89,15 +109,7 @@ def _check_role_config(
         )
         (fatal if strict else warnings).append(msg)
     if role == "consumer" and settings.is_stateless:
-        db_host: str = getattr(settings, "DB_HOST", "") or ""
-        if db_host:
-            warnings.append(
-                "CONFIG: AUTH_SERVICE_ROLE=consumer with TOKEN_MODE=stateless "
-                f"but DB_HOST={db_host!r} is set — "
-                "consumer services in stateless mode typically do not require a "
-                "database. Remove DB_* settings if this service does not use the "
-                "database directly."
-            )
+        warnings.extend(_stateless_consumer_db_warnings(settings))
     return fatal, warnings
 
 
@@ -115,23 +127,23 @@ def _check_redis_config(settings: _SettingsProto) -> list[str]:
     ]
 
 
-def _check_production_env(
-    settings: _SettingsProto,
-    environment: str,
-    strict: bool,
-) -> tuple[list[str], list[str]]:
-    if environment != "production":
-        return [], []
-    fatal: list[str] = []
-    warnings: list[str] = []
+def _local_origin_findings(settings: _SettingsProto) -> list[str]:
     allowed_origins: list[str] = getattr(settings, "ALLOWED_ORIGINS", []) or []
     local_origins = [o for o in allowed_origins if "localhost" in o or "127.0.0.1" in o]
-    if local_origins:
-        fatal.append(
-            f"CONFIG: ENVIRONMENT=production but ALLOWED_ORIGINS contains "
-            f"localhost entries {local_origins} — "
-            "remove all localhost/127.0.0.1 origins before deploying to production."
-        )
+    if not local_origins:
+        return []
+    return [
+        f"CONFIG: ENVIRONMENT=production but ALLOWED_ORIGINS contains "
+        f"localhost entries {local_origins} — "
+        "remove all localhost/127.0.0.1 origins before deploying to production."
+    ]
+
+
+def _docs_exposure_findings(
+    settings: _SettingsProto, strict: bool
+) -> tuple[list[str], list[str]]:
+    fatal: list[str] = []
+    warnings: list[str] = []
     if getattr(settings, "SERVE_DOCS_IN_PRODUCTION", False):
         # Explicit opt-in: allowed and never fatal (even under STRICT), but never
         # silent — always warn so the operator is reminded of the exposed-console risk.
@@ -159,6 +171,18 @@ def _check_production_env(
                 )
                 (fatal if strict else warnings).append(msg)
     return fatal, warnings
+
+
+def _check_production_env(
+    settings: _SettingsProto,
+    environment: str,
+    strict: bool,
+) -> tuple[list[str], list[str]]:
+    if environment != "production":
+        return [], []
+    fatal = _local_origin_findings(settings)
+    docs_fatal, warnings = _docs_exposure_findings(settings, strict)
+    return fatal + docs_fatal, warnings
 
 
 def _check_strict_mode(settings: _SettingsProto, environment: str) -> list[str]:

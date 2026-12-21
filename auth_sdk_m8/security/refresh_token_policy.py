@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 import jwt
 from jwt import ExpiredSignatureError, PyJWTError
@@ -15,6 +15,60 @@ from auth_sdk_m8.security.refresh_token_store import RefreshTokenStore
 _ALLOWED_ALGORITHMS: frozenset[str] = frozenset({"HS256", "RS256", "ES256"})
 
 logger = logging.getLogger(__name__)
+
+_REQUIRED_CLAIMS = ["exp", "sub", "jti", "type"]
+
+
+def _jwt_decode(token: str, secrets: TokenSecret) -> dict[str, Any]:
+    return jwt.decode(
+        token,
+        secrets.secret_key.get_secret_value(),
+        algorithms=[secrets.algorithm],
+        options={"require": _REQUIRED_CLAIMS},
+    )
+
+
+def _decode_with_old_key(token: str, old_secrets: TokenSecret) -> dict[str, Any]:
+    try:
+        payload = _jwt_decode(token, old_secrets)
+    except ExpiredSignatureError as ex:
+        raise InvalidToken("Refresh token expired") from ex
+    except PyJWTError as ex:
+        raise InvalidToken("Invalid refresh token") from ex
+    logger.warning(
+        "Refresh token accepted with old key — "
+        "remove REFRESH_SECRET_KEY_OLD once all old-key tokens have expired"
+    )
+    return payload
+
+
+def _decode_payload(
+    token: str, secrets: TokenSecret, old_secrets: Optional[TokenSecret]
+) -> dict[str, Any]:
+    try:
+        return _jwt_decode(token, secrets)
+    except ExpiredSignatureError as ex:
+        raise InvalidToken("Refresh token expired") from ex
+    except PyJWTError:
+        if old_secrets is None:
+            raise InvalidToken("Invalid refresh token")
+        return _decode_with_old_key(token, old_secrets)
+
+
+def _refresh_identity(payload: dict[str, Any]) -> tuple[uuid.UUID, str]:
+    if payload.get("type") != "refresh":
+        raise InvalidToken("Not a refresh token")
+
+    try:
+        user_id = uuid.UUID(payload["sub"])
+    except (ValueError, AttributeError) as ex:
+        raise InvalidToken("Invalid refresh token") from ex
+
+    jti = payload.get("jti")
+    if not isinstance(jti, str) or not jti:
+        raise InvalidToken("Invalid refresh token")
+
+    return user_id, jti
 
 
 def _decode_refresh(
@@ -33,47 +87,8 @@ def _decode_refresh(
     if secrets.algorithm not in _ALLOWED_ALGORITHMS:
         raise InvalidToken("Unsupported signing algorithm for refresh token")
 
-    try:
-        payload = jwt.decode(
-            token,
-            secrets.secret_key.get_secret_value(),
-            algorithms=[secrets.algorithm],
-            options={"require": ["exp", "sub", "jti", "type"]},
-        )
-    except ExpiredSignatureError as ex:
-        raise InvalidToken("Refresh token expired") from ex
-    except PyJWTError:
-        if old_secrets is None:
-            raise InvalidToken("Invalid refresh token")
-        try:
-            payload = jwt.decode(
-                token,
-                old_secrets.secret_key.get_secret_value(),
-                algorithms=[old_secrets.algorithm],
-                options={"require": ["exp", "sub", "jti", "type"]},
-            )
-            logger.warning(
-                "Refresh token accepted with old key — "
-                "remove REFRESH_SECRET_KEY_OLD once all old-key tokens have expired"
-            )
-        except ExpiredSignatureError as ex:
-            raise InvalidToken("Refresh token expired") from ex
-        except PyJWTError as ex:
-            raise InvalidToken("Invalid refresh token") from ex
-
-    if payload.get("type") != "refresh":
-        raise InvalidToken("Not a refresh token")
-
-    try:
-        user_id = uuid.UUID(payload["sub"])
-    except (ValueError, AttributeError) as ex:
-        raise InvalidToken("Invalid refresh token") from ex
-
-    jti = payload.get("jti")
-    if not isinstance(jti, str) or not jti:
-        raise InvalidToken("Invalid refresh token")
-
-    return user_id, jti
+    payload = _decode_payload(token, secrets, old_secrets)
+    return _refresh_identity(payload)
 
 
 class RefreshTokenPolicy:
