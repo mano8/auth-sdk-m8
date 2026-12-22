@@ -11,6 +11,77 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [3.6.1] - 2026-12-22
+
+Patch release with six fixes from a review of `3.5.0` and `3.6.0`. One rule is
+stricter: a plain `http://` URL with a non-ASCII host now needs `https` or
+`ALLOW_INTERNAL_HTTP` (*Security*). One rule is looser, as `3.5.0` documented:
+a service whose plain-`http` URLs all use a single-label service name,
+`localhost` or loopback no longer needs `ALLOW_INTERNAL_HTTP=true`. The API
+gains one opt-in class attribute, `ALLOWED_ENV_KEYS`. Consumers pick it up
+through `fastapi-m8` `4.9.0`.
+
+### Fixed
+
+- **`ALLOW_INTERNAL_HTTP` matters only for a dotted host, at runtime too**
+  (settings validation `SV-Q5`). The `3.5.0` settings classes let plain
+  `http://` reach a single-label service name, `localhost` or loopback with no
+  opt-in, as its operator note says. But `build_access_validator` and
+  `check_config_health` still used the environment-only rule: in `staging` or
+  `production`, a `JWKS_URI` such as `http://auth_user_service:8000/...` made
+  startup fail without `ALLOW_INTERNAL_HTTP=true`, and config health warned
+  (fatal under `STRICT_PRODUCTION_MODE`). `internal_http_allowed` takes an
+  optional `url`; the JWKS resolver factory and the internal-URL check pass
+  it, so one rule applies everywhere.
+- **sentry_sdk's own environment keys no longer refuse startup.** `SENTRY_DSN`
+  claims the `SENTRY` namespace, so the unknown-key check refused the keys
+  sentry_sdk reads itself, such as `SENTRY_ENVIRONMENT` or `SENTRY_RELEASE`.
+  `auth_sdk_m8.core.config.SENTRY_SDK_ENV_KEYS` lists the keys sentry-sdk 3.x
+  reads; they are allowed by exact name, and a typo of one is still refused.
+  A settings class can list exact third-party keys of its own in the new
+  `ALLOWED_ENV_KEYS` class attribute, for example a Kubernetes service link
+  that falls in a settings namespace.
+- **`<NAME>_FILE` is read for the names a field is read from.** Under
+  `env_prefix` or a validation alias, the unknown-key check allowed
+  `<PREFIX><FIELD>_FILE` and `<ALIAS>_FILE`, but the `_FILE` source read the
+  bare `<FIELD>_FILE`: the allowed key was silently ignored and the
+  unprefixed one was read. Both now use the same names, and the error for a
+  missing file names its own key. A class without `env_prefix` or aliases
+  reads the same keys as before.
+- **`fetch_issuer_meta` is bounded in wall-clock time.** httpx applies
+  `timeout` to each network operation, so a `/meta` body sent one byte at a
+  time never tripped it: `timeout=1.0` took 3.6 s against a test server, and
+  up to the 64 KiB cap one attempt could last hours. The request and the
+  capped read now share one `timeout` deadline; expiry is a retryable
+  `issuer-unreachable`. The response is still closed, under a short shielded
+  grace period. The `issuer` and `all` extras now declare `anyio`, which
+  httpx already installs.
+- **A deeply nested `/meta` body is `issuer-meta-invalid`.** On Python 3.12
+  and 3.13, a body nested 60000 deep, under the byte cap, made `json.loads`
+  raise `RecursionError` out of `parse_issuer_meta` and `fetch_issuer_meta`
+  instead of returning an `IssuerFetchError`. It is now
+  `issuer-meta-invalid`, not retryable.
+
+### Security
+
+- **A non-ASCII host never counts as a plain-http service name.**
+  `is_plain_http_host` treated a host with no ASCII dot as a single-label
+  service name, but IDNA clients map U+3002, U+FF0E and U+FF61 to `.`:
+  `http://auth。example。com` passed without `ALLOW_INTERNAL_HTTP` while httpx
+  connected to `auth.example.com` over plain `http`. A non-ASCII host now
+  needs `https` or the opt-in; write an IDN host in punycode. Only
+  operator-written settings values reach this rule.
+
+### Known limitations
+
+- **`REFRESH_SECRET_KEY_OLD` must meet `secret.transport`, like
+  `REFRESH_SECRET_KEY`.** Since `3.5.0`, a refresh key outside the class
+  (32–4096 characters from `A-Z a-z 0-9 . _ ~ -` with an upper, a lower, a
+  digit and one of `. _ ~ -`) is refused in either field. A service whose
+  refresh key predates `3.5.0` and does not meet the class must replace it
+  and cannot keep it as the old key, so its existing refresh tokens stop
+  working once: users sign in again. The SDK keeps no legacy key format.
+
 ## [3.6.0] - 2026-12-21
 
 Minor release with one fail-closed change: an empty `ALLOWED_HOSTS` refuses
