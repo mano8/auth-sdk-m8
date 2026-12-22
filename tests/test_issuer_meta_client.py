@@ -10,6 +10,7 @@ from auth_sdk_m8.issuer import (
     IssuerMetaObservation,
     derive_issuer_meta_url,
     fetch_issuer_meta,
+    meta_client,
     parse_issuer_meta,
 )
 from auth_sdk_m8.issuer.meta_client import MAX_META_BYTES
@@ -132,6 +133,31 @@ def test_parse_malformed_bodies_are_invalid(body: bytes) -> None:
     result = parse_issuer_meta(200, body)
     assert isinstance(result, IssuerFetchError)
     assert result.code == "issuer-meta-invalid"
+
+
+def test_parse_deeply_nested_body_is_invalid() -> None:
+    """JSON nested 60000 deep, under the byte cap, is a verdict, never a crash.
+
+    Python 3.12 and 3.13 decode it into a RecursionError; 3.14 reports a
+    decode error. Both are issuer-meta-invalid.
+    """
+    result = parse_issuer_meta(200, b"[" * 60000)
+    assert isinstance(result, IssuerFetchError)
+    assert result.code == "issuer-meta-invalid"
+    assert not result.retryable
+
+
+def test_parse_recursion_error_is_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A RecursionError from the decoder is mapped explicitly, on every Python."""
+
+    def nested(_body: bytes) -> object:
+        raise RecursionError
+
+    monkeypatch.setattr(meta_client.json, "loads", nested)
+    result = parse_issuer_meta(200, b"{}")
+    assert isinstance(result, IssuerFetchError)
+    assert result.code == "issuer-meta-invalid"
+    assert result.reason == "issuer /meta body is nested too deeply"
 
 
 # ── fetch_issuer_meta over a stub transport ──────────────────────────────────
