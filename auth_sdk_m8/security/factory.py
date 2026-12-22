@@ -44,7 +44,7 @@ def _jwks_resolver(settings: Any, jwks_uri: str, algo: str) -> Any:
         algorithm=algo,
         cache_ttl=cache_ttl,
         allow_insecure=internal_http_allowed(
-            settings, getattr(settings, "ENVIRONMENT", "local")
+            settings, getattr(settings, "ENVIRONMENT", "local"), url=jwks_uri
         ),
     )
 
@@ -75,7 +75,8 @@ def build_access_validator(
     ``JwksKeyResolver`` is used instead of a static public key — enabling
     zero-downtime key rotation without redeploying consumer services.  A
     plain ``http://`` ``JWKS_URI`` is accepted only where
-    ``internal_http_allowed`` says so (``local``/``development``, or
+    ``internal_http_allowed`` says so (``local``/``development``, a
+    single-label service name, ``localhost`` or loopback, or
     ``ALLOW_INTERNAL_HTTP=true``); otherwise the resolver raises ``ValueError``.
 
     The ``AUTH_SERVICE_ROLE`` field (``"issuer"`` or ``"consumer"``) is not

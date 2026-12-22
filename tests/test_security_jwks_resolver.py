@@ -694,18 +694,24 @@ def test_fetch_does_not_follow_a_redirect(redirecting_server) -> None:
 @pytest.mark.parametrize(
     ("environment", "allow_internal_http", "uri", "allowed"),
     [
-        ("local", False, "http://auth/jwks.json", True),
-        ("development", False, "http://auth/jwks.json", True),
-        ("staging", False, "http://auth/jwks.json", False),
-        ("production", False, "http://auth/jwks.json", False),
-        ("production", True, "http://auth/jwks.json", True),
+        ("local", False, "http://auth.example.com/jwks.json", True),
+        ("development", False, "http://auth.example.com/jwks.json", True),
+        ("staging", False, "http://auth.example.com/jwks.json", False),
+        ("production", False, "http://auth.example.com/jwks.json", False),
+        ("production", True, "http://auth.example.com/jwks.json", True),
         ("production", False, "https://auth.example.com/jwks.json", True),
+        # SV-Q5: a single-label service name, localhost or loopback needs no
+        # opt-in, the same rule as the settings-time url class.
+        ("staging", False, "http://auth/jwks.json", True),
+        ("production", False, "http://auth_user_service:8000/jwks.json", True),
+        ("production", False, "http://localhost:8000/jwks.json", True),
+        ("production", False, "http://127.0.0.1:8000/jwks.json", True),
     ],
 )
 def test_build_access_validator_gates_plain_http_jwks(
     environment: str, allow_internal_http: bool, uri: str, allowed: bool
 ) -> None:
-    """The factory allows http exactly where config_health allows internal HTTP."""
+    """The factory allows http exactly where internal_http_allowed allows it."""
     from types import SimpleNamespace
 
     from auth_sdk_m8.security import build_access_validator

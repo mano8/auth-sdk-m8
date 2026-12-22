@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from auth_sdk_m8.core.exceptions import ConfigurationError
+from auth_sdk_m8.core.setting_classes import url_needs_internal_http
 
 
 @runtime_checkable
@@ -260,14 +261,22 @@ def _check_token_boundary_config(
 _internal_url_fields: tuple[str, ...] = ("JWKS_URI", "INTROSPECTION_URL")
 
 
-def internal_http_allowed(settings: object, environment: str) -> bool:
+def internal_http_allowed(
+    settings: object, environment: str, url: str | None = None
+) -> bool:
     """Whether plain ``http://`` is allowed for inter-service calls.
 
-    True outside ``staging``/``production``, or with the break-glass
-    ``ALLOW_INTERNAL_HTTP=true`` on *settings*. ``_check_internal_url_config``
-    and ``build_access_validator`` share this one rule.
+    True outside ``staging``/``production``; for a *url* whose host needs no
+    opt-in (a single-label service name, ``localhost``, ``*.localhost`` or
+    loopback: settings-validation SV-Q5); or with the break-glass
+    ``ALLOW_INTERNAL_HTTP=true`` on *settings*, which then only matters for a
+    dotted host. ``_check_internal_url_config`` and ``build_access_validator``
+    share this one rule with the settings-time ``url`` class. Without *url*
+    the answer is the environment's, for any host.
     """
     if environment not in {"staging", "production"}:
+        return True
+    if url is not None and not url_needs_internal_http(url):
         return True
     return bool(getattr(settings, "ALLOW_INTERNAL_HTTP", False))
 
@@ -279,15 +288,15 @@ def _check_internal_url_config(
 ) -> tuple[list[str], list[str]]:
     """Warn or fail when inter-service URLs use plain http:// in production.
 
-    Rules (applied to JWKS_URI and INTROSPECTION_URL):
+    Rules (applied to JWKS_URI and INTROSPECTION_URL, see
+    :func:`internal_http_allowed`):
     - local/development → always allowed (internal Docker bridge, no-op).
+    - a single-label service name, localhost or loopback → allowed (SV-Q5).
     - ALLOW_INTERNAL_HTTP=true → break-glass opt-in; allowed in any env.
-    - staging/production + http:// → warning.
-    - staging/production + http:// + strict → fatal.
+    - staging/production + http:// to a dotted host → warning.
+    - staging/production + http:// to a dotted host + strict → fatal.
     - https:// or field not set → always passes.
     """
-    if internal_http_allowed(settings, environment):
-        return [], []
     fatal: list[str] = []
     warnings: list[str] = []
     for field in _internal_url_fields:
@@ -297,11 +306,14 @@ def _check_internal_url_config(
         url_str = str(val)
         if not url_str.startswith("http://"):
             continue
+        if internal_http_allowed(settings, environment, url=url_str):
+            continue
         msg = (
-            f"CONFIG: {field}={url_str!r} uses plain http:// in "
-            f"ENVIRONMENT={environment!r} — use https:// for inter-service "
-            "calls, or set ALLOW_INTERNAL_HTTP=true if all traffic is "
-            "confined to a trusted internal Docker network."
+            f"CONFIG: {field}={url_str!r} uses plain http:// to a dotted host "
+            f"in ENVIRONMENT={environment!r} — use https:// or a single-label "
+            "service name for inter-service calls, or set "
+            "ALLOW_INTERNAL_HTTP=true if all traffic is confined to a trusted "
+            "internal Docker network."
         )
         (fatal if strict else warnings).append(msg)
     return fatal, warnings

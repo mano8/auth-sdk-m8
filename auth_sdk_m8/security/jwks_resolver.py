@@ -92,8 +92,9 @@ class JwksKeyResolver:
         cache_ttl: Seconds before the cache is considered stale.
         allow_insecure: Accept a plain ``http://`` URI.  Off by default, so the
             resolver is safe on its own; ``build_access_validator`` turns it on
-            only where ``config_health`` allows internal HTTP (``local`` /
-            ``development``, or ``ALLOW_INTERNAL_HTTP=true``).
+            only where ``config_health.internal_http_allowed`` allows internal
+            HTTP (``local`` / ``development``, a single-label service name,
+            ``localhost`` or loopback, or ``ALLOW_INTERNAL_HTTP=true``).
 
     Raises:
         ValueError: The URI is not ``http``/``https``, or is ``http`` without

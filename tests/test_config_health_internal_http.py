@@ -54,7 +54,7 @@ class _S:
 
 def test_local_http_jwks_uri_is_allowed() -> None:
     """http:// JWKS_URI in local environment → no warning (Docker bridge)."""
-    s = _S(JWKS_URI="http://auth:9000/user/.well-known/jwks.json")
+    s = _S(JWKS_URI="http://auth.internal.example:9000/user/.well-known/jwks.json")
     fatal, warnings = _check_internal_url_config(s, "local", False)
     assert fatal == []
     assert warnings == []
@@ -62,7 +62,7 @@ def test_local_http_jwks_uri_is_allowed() -> None:
 
 def test_development_http_jwks_uri_is_allowed() -> None:
     """http:// JWKS_URI in development environment → no warning."""
-    s = _S(JWKS_URI="http://auth:9000/user/.well-known/jwks.json")
+    s = _S(JWKS_URI="http://auth.internal.example:9000/user/.well-known/jwks.json")
     fatal, warnings = _check_internal_url_config(s, "development", False)
     assert fatal == []
     assert warnings == []
@@ -70,7 +70,7 @@ def test_development_http_jwks_uri_is_allowed() -> None:
 
 def test_staging_http_jwks_uri_warns() -> None:
     """http:// JWKS_URI in staging → warning (non-strict)."""
-    s = _S(JWKS_URI="http://auth:9000/user/.well-known/jwks.json")
+    s = _S(JWKS_URI="http://auth.internal.example:9000/user/.well-known/jwks.json")
     fatal, warnings = _check_internal_url_config(s, "staging", False)
     assert fatal == []
     assert any("JWKS_URI" in w for w in warnings)
@@ -79,7 +79,7 @@ def test_staging_http_jwks_uri_warns() -> None:
 
 def test_production_http_jwks_uri_warns() -> None:
     """http:// JWKS_URI in production → warning (non-strict)."""
-    s = _S(JWKS_URI="http://auth/user/.well-known/jwks.json")
+    s = _S(JWKS_URI="http://auth.internal.example/user/.well-known/jwks.json")
     fatal, warnings = _check_internal_url_config(s, "production", False)
     assert fatal == []
     assert any("JWKS_URI" in w for w in warnings)
@@ -87,10 +87,30 @@ def test_production_http_jwks_uri_warns() -> None:
 
 def test_production_http_jwks_uri_strict_fatal() -> None:
     """http:// JWKS_URI in production + strict → fatal."""
-    s = _S(JWKS_URI="http://auth/user/.well-known/jwks.json")
+    s = _S(JWKS_URI="http://auth.internal.example/user/.well-known/jwks.json")
     fatal, warnings = _check_internal_url_config(s, "production", True)
     assert any("JWKS_URI" in f for f in fatal)
     assert warnings == []
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://auth_user_service:8000/user/.well-known/jwks.json",
+        "http://localhost:8000/jwks",
+        "http://auth.localhost/jwks",
+        "http://127.0.0.1:8000/jwks",
+        "http://[::1]:8000/jwks",
+    ],
+)
+@pytest.mark.parametrize("environment", ["staging", "production"])
+@pytest.mark.parametrize("strict", [False, True])
+def test_plain_http_to_a_single_label_host_needs_no_opt_in(
+    uri: str, environment: str, strict: bool
+) -> None:
+    """A single-label name, localhost or loopback needs no opt-in (SV-Q5)."""
+    s = _S(JWKS_URI=uri, INTROSPECTION_URL=uri)
+    assert _check_internal_url_config(s, environment, strict) == ([], [])
 
 
 def test_https_jwks_uri_always_passes() -> None:
@@ -105,7 +125,7 @@ def test_https_jwks_uri_always_passes() -> None:
 def test_allow_internal_http_suppresses_warning() -> None:
     """ALLOW_INTERNAL_HTTP=true suppresses http:// warning in any environment."""
     s = _S(
-        JWKS_URI="http://auth/user/.well-known/jwks.json",
+        JWKS_URI="http://auth.internal.example/user/.well-known/jwks.json",
         ALLOW_INTERNAL_HTTP=True,
     )
     for env in ("staging", "production"):
@@ -124,7 +144,7 @@ def test_no_url_fields_set_is_noop() -> None:
 
 def test_introspection_url_http_staging_warns() -> None:
     """http:// INTROSPECTION_URL in staging → warning."""
-    s = _S(INTROSPECTION_URL="http://auth/user/introspect")
+    s = _S(INTROSPECTION_URL="http://auth.internal.example/user/introspect")
     fatal, warnings = _check_internal_url_config(s, "staging", False)
     assert any("INTROSPECTION_URL" in w for w in warnings)
 
@@ -140,8 +160,8 @@ def test_introspection_url_https_passes() -> None:
 def test_both_fields_http_both_reported() -> None:
     """Both JWKS_URI and INTROSPECTION_URL with http:// → both reported."""
     s = _S(
-        JWKS_URI="http://auth/jwks",
-        INTROSPECTION_URL="http://auth/introspect",
+        JWKS_URI="http://auth.internal.example/jwks",
+        INTROSPECTION_URL="http://auth.internal.example/introspect",
     )
     fatal, warnings = _check_internal_url_config(s, "production", False)
     assert len(warnings) == 2
@@ -151,7 +171,7 @@ def test_both_fields_http_both_reported() -> None:
 
 def test_warning_includes_environment_name() -> None:
     """Warning message must include the environment name for clarity."""
-    s = _S(JWKS_URI="http://auth/jwks")
+    s = _S(JWKS_URI="http://auth.internal.example/jwks")
     _, warnings = _check_internal_url_config(s, "staging", False)
     assert any("staging" in w for w in warnings)
 
@@ -186,7 +206,9 @@ def _cfg(**kw: object) -> _S:
 
 def test_integration_local_http_no_warning() -> None:
     """Local env with http:// JWKS_URI → check_config_health: no http warning."""
-    settings = _cfg(JWKS_URI="http://auth:9000/user/.well-known/jwks.json")
+    settings = _cfg(
+        JWKS_URI="http://auth.internal.example:9000/user/.well-known/jwks.json"
+    )
     log = _Log()
     check_config_health(settings, log)
     assert not any("http://" in w for w in log.warnings)
@@ -197,7 +219,7 @@ def test_integration_prod_http_warns() -> None:
     """Production env with http:// JWKS_URI (non-strict) → warning emitted."""
     settings = _cfg(
         ENVIRONMENT="production",
-        JWKS_URI="http://auth/user/.well-known/jwks.json",
+        JWKS_URI="http://auth.internal.example/user/.well-known/jwks.json",
         ALLOWED_ORIGINS=[],
         SET_DOCS=False,
         SET_OPEN_API=False,
@@ -217,7 +239,7 @@ def test_integration_strict_http_fatal() -> None:
         STRICT_PRODUCTION_MODE=True,
         # consumer role so JWKS_URI is legitimate and the http:// check fires
         AUTH_SERVICE_ROLE="consumer",
-        JWKS_URI="http://auth/user/.well-known/jwks.json",
+        JWKS_URI="http://auth.internal.example/user/.well-known/jwks.json",
         ALLOWED_ORIGINS=["https://example.com"],
         SESSION_COOKIE_SECURE=True,
         SET_DOCS=False,
@@ -231,6 +253,26 @@ def test_integration_strict_http_fatal() -> None:
     assert any("JWKS_URI" in c and "http://" in c for c in log.criticals)
 
 
+def test_integration_strict_single_label_http_passes() -> None:
+    """Strict production with http:// to a compose service name starts (SV-Q5)."""
+    settings = _cfg(
+        ENVIRONMENT="production",
+        STRICT_PRODUCTION_MODE=True,
+        AUTH_SERVICE_ROLE="consumer",
+        JWKS_URI="http://auth_user_service:8000/user/.well-known/jwks.json",
+        ALLOWED_ORIGINS=["https://example.com"],
+        SESSION_COOKIE_SECURE=True,
+        SET_DOCS=False,
+        SET_OPEN_API=False,
+        TOKEN_ISSUER="https://auth.example.com",
+        TOKEN_AUDIENCE="https://api.example.com",
+    )
+    log = _Log()
+    check_config_health(settings, log)
+    assert not any("http://" in c for c in log.criticals)
+    assert not any("http://" in w for w in log.warnings)
+
+
 def test_integration_allow_internal_http_suppresses_fatal() -> None:
     """ALLOW_INTERNAL_HTTP=true prevents ConfigurationError for http:// in strict."""
     settings = _cfg(
@@ -238,7 +280,7 @@ def test_integration_allow_internal_http_suppresses_fatal() -> None:
         STRICT_PRODUCTION_MODE=True,
         AUTH_SERVICE_ROLE="consumer",
         ALLOW_INTERNAL_HTTP=True,
-        JWKS_URI="http://auth/user/.well-known/jwks.json",
+        JWKS_URI="http://auth.internal.example/user/.well-known/jwks.json",
         ALLOWED_ORIGINS=["https://example.com"],
         SESSION_COOKIE_SECURE=True,
         SET_DOCS=False,
