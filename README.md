@@ -385,7 +385,8 @@ Checks performed:
 | `ENVIRONMENT=production` with `TOKEN_ISSUER` or `TOKEN_AUDIENCE` unset | warning (fatal under `STRICT_PRODUCTION_MODE`) |
 | `ALLOWED_HOSTS` not configured in `ENVIRONMENT=production` or under `STRICT_PRODUCTION_MODE` | **fatal** |
 | `ALLOWED_HOSTS` contains wildcard `'*'` under `STRICT_PRODUCTION_MODE` | **fatal** |
-| `JWKS_URI` / `INTROSPECTION_URL` using `http://` in `staging`/`production` | warning (fatal under `STRICT_PRODUCTION_MODE`) |
+| `JWKS_URI` / `INTROSPECTION_URL` using `http://` to a dotted host in `staging`/`production` | warning (fatal under `STRICT_PRODUCTION_MODE`) |
+| `JWKS_URI` / `INTROSPECTION_URL` using `http://` to a single-label service name, `localhost`, `*.localhost` or loopback | allowed (SV-Q5; no opt-in) |
 | `JWKS_URI` / `INTROSPECTION_URL` using `http://` with `ALLOW_INTERNAL_HTTP=true` | allowed (break-glass opt-in) |
 
 ---
@@ -712,7 +713,7 @@ What strict mode adds on top of the base `check_config_health` checks:
 - `TOKEN_ISSUER` or `TOKEN_AUDIENCE` not set in production → **fatal** (base: warning)
 - `ALLOWED_HOSTS` not configured → **fatal** (base: fatal in production only)
 - `ALLOWED_HOSTS` contains wildcard `'*'` → **fatal**
-- `JWKS_URI` / `INTROSPECTION_URL` using `http://` in `staging`/`production` → **fatal** (base: warning; bypass with `ALLOW_INTERNAL_HTTP=true`)
+- `JWKS_URI` / `INTROSPECTION_URL` using `http://` to a dotted host in `staging`/`production` → **fatal** (base: warning; bypass with `ALLOW_INTERNAL_HTTP=true`; a single-label service name, `localhost` or loopback is allowed)
 - An effective `fail_open` degradation mode (only possible with an explicit `AUTH_STRICT_MODE=false`) → **fatal** (base: warning in production)
 
 ---
@@ -833,7 +834,7 @@ typo forms derived from the class's own fields, `_FILE`, host, Vault and residua
 | `HSTS_ENABLED` | `false` | never (local-blocked) | never | never | **opt-in only** (`HSTS_ENABLED=true`); never automatic |
 | `CONTENT_SECURITY_POLICY_ENABLED` | `false` | never (local-blocked) | never | never | **opt-in only**; never automatic |
 | `SESSION_COOKIE_SECURE` | `false` | `false` | `false` | N/A | `true` (overlay) |
-| `ALLOW_INTERNAL_HTTP` | `false` | no check in `local` | Docker-network-only (single trusted host) | Docker-network-only | `true` opt-in (single trusted Docker host) |
+| `ALLOW_INTERNAL_HTTP` | `false` | no check in `local` | Docker-network-only (single trusted host) | Docker-network-only | `false` with single-label service names (SV-Q5); `true` only for plain `http` to a dotted host on a single trusted Docker host |
 | `AUTH_STRICT_MODE` | unset → follows the production gate | `false` | `false` | `false` | `true` when unset (production gate); an explicit `false` warns, and is fatal under strict, while a control is `fail_open` |
 
 > **HSTS and CSP are never inferred from the production flag.** Both are browser-persisted and
@@ -930,7 +931,7 @@ for Chrome extensions or native-app OAuth clients.
 | `OAUTH_ALLOWED_REDIRECT_PREFIXES` | `[]` | Optional full-URI allowlist for operator-controlled extension binding. Empty = open public-client model (any extension with the correct scheme). |
 | `CORS_ALLOWED_ORIGIN_SCHEMES` | `[]` | URI scheme prefixes allowed as `Origin` in CORS preflight requests. Required for Chrome extension `fetch()` calls. |
 | `ALLOWED_HOSTS` | `None` | Comma-separated list of accepted `Host` header values for Starlette `TrustedHostMiddleware`. `None` disables host-header checking. Checked at startup by `check_config_health`: missing in production or under `STRICT_PRODUCTION_MODE`, or containing `'*'` under strict → fatal. |
-| `ALLOW_INTERNAL_HTTP` | `False` | Break-glass opt-in for plain `http://`. At settings time it admits plain `http://` to a **dotted** host on any `url`-class field (a single-label service name, `localhost`, `*.localhost` or loopback needs no opt-in). In staging/production it also allows `JWKS_URI` and `INTROSPECTION_URL` over `http://`; without it those produce a warning, fatal in strict mode. While it is `true`, `check_config_health` logs a warning at every start. |
+| `ALLOW_INTERNAL_HTTP` | `False` | Break-glass opt-in for plain `http://`. At settings time it admits plain `http://` to a **dotted** host on any `url`-class field (a single-label service name, `localhost`, `*.localhost` or loopback needs no opt-in). In staging/production it also allows `JWKS_URI` and `INTROSPECTION_URL` over `http://` to a dotted host; without it those produce a warning, fatal in strict mode. The JWKS resolver built by `build_access_validator` follows the same rule (`config_health.internal_http_allowed`). While it is `true`, `check_config_health` logs a warning at every start. |
 
 Both settings accept comma-separated strings from env vars:
 
