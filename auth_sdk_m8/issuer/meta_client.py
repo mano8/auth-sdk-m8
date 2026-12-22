@@ -20,6 +20,7 @@ import json
 from typing import Final, TypeGuard, Union
 from urllib.parse import urlsplit, urlunsplit
 
+import anyio
 import httpx
 
 from auth_sdk_m8.issuer.compatibility import (
@@ -37,6 +38,9 @@ META_PATH: Final = "/meta"
 MAX_META_BYTES: Final = 64 * 1024
 #: Statuses that mean "not answering yet" and may be retried.
 RETRYABLE_STATUSES: Final = frozenset({502, 503, 504})
+#: Seconds allowed to close a response once the attempt ends, even when the
+#: attempt was cut short, so its connection is released.
+_CLOSE_GRACE_SECONDS: Final = 1.0
 #: Request headers removed even when the caller's client sets them.
 _CREDENTIAL_HEADERS: Final = ("authorization", "cookie", "proxy-authorization")
 
@@ -175,8 +179,10 @@ async def fetch_issuer_meta(
     Args:
         url: The ``/meta`` URL, normally from :func:`derive_issuer_meta_url`.
         client: An ``httpx.AsyncClient`` the caller owns and closes.
-        timeout: Seconds allowed for this attempt (connect, read, write and
-            pool).
+        timeout: Seconds allowed for this attempt, in wall-clock time from
+            the request to the last byte read. httpx also applies it to each
+            connect, read, write and pool wait; the overall bound is what
+            stops a body trickled one byte at a time.
 
     Returns:
         An ``IssuerMetaObservation``, or an ``IssuerFetchError``:
@@ -197,13 +203,17 @@ async def fetch_issuer_meta(
     for header in _CREDENTIAL_HEADERS:
         request.headers.pop(header, None)
     try:
-        response = await client.send(
-            request, auth=None, follow_redirects=False, stream=True
-        )
-        try:
-            body = await _read_capped(response)
-        finally:
-            await response.aclose()
+        with anyio.fail_after(timeout):
+            response = await client.send(
+                request, auth=None, follow_redirects=False, stream=True
+            )
+            try:
+                body = await _read_capped(response)
+            finally:
+                with anyio.move_on_after(_CLOSE_GRACE_SECONDS, shield=True):
+                    await response.aclose()
+    except TimeoutError:
+        return _unreachable(f"issuer /meta request exceeded {timeout:g} s")
     except httpx.TimeoutException:
         return _unreachable("issuer /meta request timed out")
     except httpx.TransportError as exc:

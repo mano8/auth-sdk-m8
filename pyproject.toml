@@ -52,6 +52,8 @@ events = [
 ]
 # Issuer compatibility verdict and /meta client (issuer/)
 issuer = [
+    # fetch_issuer_meta bounds one attempt in wall-clock time (anyio.fail_after).
+    "anyio>=4.0",
     "httpx>=0.28.1",
     "packaging>=24.0",
 ]
