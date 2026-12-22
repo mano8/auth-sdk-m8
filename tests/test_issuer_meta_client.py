@@ -1,7 +1,9 @@
 """Tests for the issuer /meta URL derivation, parser and fetch."""
 
 import json
+import time
 
+import anyio
 import httpx
 import pytest
 
@@ -177,6 +179,22 @@ class _NetworkStream(httpx.AsyncByteStream):
             yield self.data[start : start + self.chunk]
 
 
+class _TrickleStream(httpx.AsyncByteStream):
+    """A body that sends one byte, then waits, forever."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def __aiter__(self):  # type: ignore[override]
+        while True:
+            yield b" "
+            await anyio.sleep(0.05)
+
+    async def aclose(self) -> None:
+        await anyio.sleep(0)  # a real close awaits the transport: cancellable
+        self.closed = True
+
+
 def _client(handler: httpx.MockTransport, **kwargs: object) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=handler, **kwargs)  # type: ignore[arg-type]
 
@@ -289,3 +307,27 @@ async def test_fetch_classifies_transport_failures(exc: Exception, code: str) ->
     assert isinstance(result, IssuerFetchError)
     assert result.code == code
     assert "\n" not in result.reason
+
+
+async def test_fetch_bounds_a_trickled_body_in_wall_clock_time() -> None:
+    """A body that never ends is unreachable once the attempt timeout passes.
+
+    httpx's own timeout applies per read, so it never trips on a trickle; the
+    attempt as a whole is bounded, and the response is still closed.
+    """
+    stream = _TrickleStream()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=stream)
+
+    start = time.monotonic()
+    with anyio.fail_after(5):  # a regression fails here instead of hanging
+        async with _client(httpx.MockTransport(handler)) as client:
+            result = await fetch_issuer_meta(META_URL, client=client, timeout=0.3)
+    elapsed = time.monotonic() - start
+
+    assert isinstance(result, IssuerFetchError)
+    assert (result.code, result.retryable) == ("issuer-unreachable", True)
+    assert result.reason == "issuer /meta request exceeded 0.3 s"
+    assert 0.25 <= elapsed < 2.0
+    assert stream.closed
