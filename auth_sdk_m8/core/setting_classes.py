@@ -324,9 +324,13 @@ def is_plain_http_host(host_name: str) -> bool:
 
     A single-label name (a compose service), ``localhost``, a ``*.localhost``
     name or a loopback address (SV-Q5). Any other dotted host needs ``https``
-    or the explicit ``ALLOW_INTERNAL_HTTP`` escape hatch.
+    or the explicit ``ALLOW_INTERNAL_HTTP`` escape hatch. A non-ASCII name
+    always needs one: an IDNA client maps ``。``, ``．`` and ``｡`` to ``.``, so
+    such a name can be a dotted host that looks single-label here.
     """
     name = host_name.lower()
+    if not name.isascii():
+        return False
     if name == "localhost" or name.endswith(".localhost"):
         return True
     try:

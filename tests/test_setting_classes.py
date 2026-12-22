@@ -246,6 +246,12 @@ def test_url_refuses(value: str, reason: str) -> None:
         ("auth.example.com", False),
         ("10.0.0.1", False),
         ("192.168.1.10", False),
+        # IDNA maps these full stops to ".": a dotted host in disguise.
+        ("vault\u3002example\u3002com", False),
+        ("vault\uff0eexample\uff0ecom", False),
+        ("vault\uff61example\uff61com", False),
+        ("app\u3002localhost", False),
+        ("v\u00e4ult", False),
     ],
 )
 def test_is_plain_http_host(host_name: str, plain: bool) -> None:
@@ -262,6 +268,8 @@ def test_is_plain_http_host(host_name: str, plain: bool) -> None:
         ("http://auth.example.com/x", True),
         ("http://auth.example.com:8080?x=1", True),
         ("https://auth.example.com/x", False),
+        ("http://vault\u3002example\u3002com:8200/", True),
+        ("https://vault\u3002example\u3002com:8200/", False),
     ],
 )
 def test_url_needs_internal_http(value: str, needs: bool) -> None:
@@ -464,6 +472,8 @@ def test_blank_optional_values_read_as_unset() -> None:
         ("JWKS_URI", "http://auth.example.com/.well-known/jwks.json"),
         ("FRONTEND_HOST", "http://app.example.com"),
         ("BACKEND_HOST", "http://10.0.0.5:8000"),
+        # A Unicode full stop is a dot to an IDNA client.
+        ("JWKS_URI", "http://auth\u3002example\u3002com/.well-known/jwks.json"),
     ],
 )
 def test_plain_http_to_a_dotted_host_needs_the_opt_in(field: str, value: str) -> None:
