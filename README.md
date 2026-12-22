@@ -892,6 +892,8 @@ auth service instead (see [fa-auth-m8](https://github.com/mano8/fa-auth-m8) for 
 
 > **Note:** Expired tokens are never retried against the old key — expiry is independent of the signing key.
 
+> **Known limitation:** both keys must meet `secret.transport` (32–4096 characters from `A-Z a-z 0-9 . _ ~ -` with an upper, a lower, a digit and one of `. _ ~ -`). A refresh key from before `3.5.0` that does not meet it must be replaced and cannot be kept as `REFRESH_SECRET_KEY_OLD`, so the refresh tokens it signed stop working once.
+
 ```ini
 REFRESH_SECRET_KEY=new-strong-secret
 REFRESH_SECRET_KEY_OLD=previous-strong-secret
