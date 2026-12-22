@@ -20,6 +20,7 @@ from pydantic import AliasChoices, Field, ValidationError
 from pydantic_settings import SettingsConfigDict
 
 from auth_sdk_m8.core.config import (
+    SENTRY_SDK_ENV_KEYS,
     VAULT_ENV_KEYS,
     VAULT_SETTING_ERROR,
     CommonSettings,
@@ -174,6 +175,43 @@ def test_case_sensitive_class_refuses_another_case(
 
 def test_the_policy_is_built_once_per_class() -> None:
     assert _env_key_policy(IsolatedSettings) is _env_key_policy(IsolatedSettings)
+
+
+# ── third-party keys in a settings namespace ─────────────────────────────────
+
+
+@pytest.mark.parametrize("key", SENTRY_SDK_ENV_KEYS)
+def test_the_sentry_sdk_keys_are_allowed(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    """sentry_sdk's own keys share SENTRY_DSN's namespace but are allowed."""
+    monkeypatch.setenv(key, "1")
+    IsolatedSettings(**VALID_SETTINGS_KWARGS)
+
+
+def test_a_typo_of_a_sentry_sdk_key_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SENTRY_ENVIROMENT", _PROBE)
+    assert "SENTRY_ENVIROMENT (nearest setting: SENTRY_ENVIRONMENT)" in _refusal()
+
+
+class _K8sLinked(IsolatedSettings):
+    ALLOWED_ENV_KEYS: ClassVar[Tuple[str, ...]] = ("API_PORT", "API_SERVICE_HOST")
+
+
+def test_a_class_allows_its_own_third_party_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ALLOWED_ENV_KEYS admits exact keys in a namespace, for its class only."""
+    monkeypatch.setenv("API_PORT", "tcp://10.0.0.1:80")
+    monkeypatch.setenv("API_SERVICE_HOST", "10.0.0.1")
+    _K8sLinked(**VALID_SETTINGS_KWARGS)
+    assert "API_PORT (nearest setting: API_PREFIX)" in _refusal()
+    monkeypatch.setenv("API_SERVICE_HOTS", _PROBE)
+    assert "API_SERVICE_HOTS (nearest setting: API_SERVICE_HOST)" in _refusal(
+        _K8sLinked
+    )
 
 
 # ── the Vault keys ────────────────────────────────────────────────────────────

@@ -787,6 +787,11 @@ error names each key and the nearest setting, never a value. Always allowed:
   settings files); `VAULT_TOKEN` (or `/run/secrets/vault_token`) is a `secret.transport`. They
   are checked before Vault is contacted;
 - `SESSION_MANAGER` and `EMAIL`, which desktop sessions and git set;
+- the keys sentry_sdk reads itself (`SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, `SENTRY_DEBUG`,
+  `SENTRY_TRACE`, `SENTRY_BAGGAGE` and the other `SENTRY_SDK_ENV_KEYS`), which share the
+  `SENTRY_DSN` namespace;
+- the class's `ALLOWED_ENV_KEYS`, exact keys a library or platform of the service reads in a
+  settings namespace (`ALLOWED_ENV_KEYS = ("API_PORT",)` for a Kubernetes service link);
 - keys under the class's `RESERVED_ENV_PREFIXES`, for test or tooling keys in a settings
   namespace (`RESERVED_ENV_PREFIXES = ("MEDIA_TEST_",)`). No field may start with one.
 
