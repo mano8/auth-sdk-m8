@@ -216,12 +216,13 @@ def _vault_source_from_env() -> Any:
     return None
 
 
-def _read_secret_file(path_str: str, field_name: str) -> str:
+def _read_secret_file(path_str: str, env_name: str) -> str:
     """Return the stripped contents of a `*_FILE` secret mount.
 
     Args:
-        path_str: Filesystem path taken from the ``<FIELD>_FILE`` env var.
-        field_name: Owning settings field, used only for error messages.
+        path_str: Filesystem path taken from the ``<ENV NAME>_FILE`` env var.
+        env_name: The env name of the owning field, used only for error
+            messages.
 
     Raises:
         ValueError: The path does not point at a readable file (fail-closed —
@@ -231,10 +232,35 @@ def _read_secret_file(path_str: str, field_name: str) -> str:
     path = Path(path_str)
     if not path.is_file():
         raise ValueError(
-            f"{field_name}_FILE points to a missing file: {path}. "
+            f"{env_name}_FILE points to a missing file: {path}. "
             "Mount the secret file or unset the *_FILE variable."
         )
     return path.read_text(encoding="utf-8").strip()
+
+
+def _field_env_names(settings_cls: type[BaseSettings]) -> List[Tuple[str, str, str]]:
+    """Return ``(field, env name, init key)`` for each name a field is read from.
+
+    The env name is ``env_prefix`` + the field name, or each string alias of
+    the field (``validation_alias``, ``alias`` or the choices of an
+    ``AliasChoices``). The init key is what the model accepts for that value:
+    the field name, or the alias itself.
+    """
+    prefix = settings_cls.model_config.get("env_prefix") or ""
+    names: List[Tuple[str, str, str]] = []
+    for name, info in settings_cls.model_fields.items():
+        alias = info.validation_alias or info.alias
+        if isinstance(alias, AliasChoices):
+            names.extend(
+                (name, choice, choice)
+                for choice in alias.choices
+                if isinstance(choice, str)
+            )
+        elif isinstance(alias, str):
+            names.append((name, alias, alias))
+        else:
+            names.append((name, prefix + name, name))
+    return names
 
 
 def _build_file_secret_source(settings_cls: type[BaseSettings]) -> Any:
@@ -246,16 +272,19 @@ def _build_file_secret_source(settings_cls: type[BaseSettings]) -> Any:
     secrets / SOPS / Vault agent / K8s) instead of inlining plaintext values into
     env files. Field names are resolved once from the concrete settings subclass,
     so every secret declared by a service is covered without an explicit allowlist.
-    File contents are never logged.
+    File contents are never logged. The ``_FILE`` key follows the name the
+    field is read from, so a class with ``env_prefix`` or aliases reads
+    ``<PREFIX><FIELD>_FILE`` or ``<ALIAS>_FILE``: the names the unknown-key
+    check allows.
     """
-    field_names = frozenset(settings_cls.model_fields)
+    file_keys = tuple(_field_env_names(settings_cls))
 
     def _file_secret_source(_settings: Any = None) -> Dict[str, Any]:
         values: Dict[str, Any] = {}
-        for field_name in field_names:
-            path_str = getenv(f"{field_name}_FILE")
+        for _, env_name, init_key in file_keys:
+            path_str = getenv(f"{env_name}_FILE")
             if path_str:
-                values[field_name] = _read_secret_file(path_str, field_name)
+                values[init_key] = _read_secret_file(path_str, env_name)
         return values
 
     return _file_secret_source
@@ -420,17 +449,7 @@ class CommonSettings(BaseSettings):
     @classmethod
     def declared_env_keys(cls) -> FrozenSet[str]:
         """Return the environment names the class reads its fields from."""
-        prefix = cls.model_config.get("env_prefix") or ""
-        names: set[str] = set()
-        for name, info in cls.model_fields.items():
-            alias = info.validation_alias or info.alias
-            if isinstance(alias, AliasChoices):
-                names.update(c for c in alias.choices if isinstance(c, str))
-            elif isinstance(alias, str):
-                names.add(alias)
-            else:
-                names.add(prefix + name)
-        return frozenset(names)
+        return frozenset(env_name for _, env_name, _ in _field_env_names(cls))
 
     required_fields: ClassVar[List[str]] = [
         "DOMAIN",

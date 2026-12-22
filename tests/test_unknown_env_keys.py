@@ -141,6 +141,52 @@ def test_env_prefix_names_are_declared(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "APP_DB_PASWORD (nearest setting: APP_DB_PASSWORD)" in _refusal(_Prefixed)
 
 
+# Valid secret.password values, distinct from the kwargs' other secrets.
+_PREFIXED_REDIS = "PrefixedRedisPassw0rd!"
+_BARE_REDIS = "BareRedisPassw0rd!"
+_NO_REDIS = {k: v for k, v in VALID_SETTINGS_KWARGS.items() if k != "REDIS_PASSWORD"}
+
+
+class _FilePrefixed(CommonSettings):
+    """A prefixed class that keeps the _FILE source."""
+
+    model_config = SettingsConfigDict(env_file=None, env_prefix="APP_")
+
+
+def test_env_prefix_file_key_is_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A prefixed class reads <PREFIX><FIELD>_FILE, the key the check allows."""
+    secret = tmp_path / "redis_password"
+    secret.write_text(_PREFIXED_REDIS, encoding="utf-8")
+    monkeypatch.setenv("APP_REDIS_PASSWORD_FILE", str(secret))
+    settings = _FilePrefixed(**_NO_REDIS)
+    assert settings.REDIS_PASSWORD is not None
+    assert settings.REDIS_PASSWORD.get_secret_value() == _PREFIXED_REDIS
+
+
+def test_env_prefix_bare_file_key_is_not_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """<FIELD>_FILE without the prefix is not the field's key under env_prefix."""
+    secret = tmp_path / "redis_password"
+    secret.write_text(_BARE_REDIS, encoding="utf-8")
+    monkeypatch.setenv("REDIS_PASSWORD_FILE", str(secret))
+    # Not read, so the issuer's required REDIS_PASSWORD is missing.
+    with pytest.raises(
+        ValidationError, match=r"missing or empty: \['REDIS_PASSWORD'\]"
+    ):
+        _FilePrefixed(**_NO_REDIS)
+
+
+def test_a_missing_prefixed_file_names_its_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("APP_REDIS_PASSWORD_FILE", str(tmp_path / "absent"))
+    with pytest.raises(ValueError, match="APP_REDIS_PASSWORD_FILE points to"):
+        _FilePrefixed(**_NO_REDIS)
+
+
 _Text = Annotated[Optional[str], text(64, optional=True)]
 
 
@@ -158,6 +204,31 @@ def test_aliases_are_the_declared_names(monkeypatch: pytest.MonkeyPatch) -> None
     _Aliased(**VALID_SETTINGS_KWARGS)
     monkeypatch.setenv("SVC_ONEE", _PROBE)
     assert "SVC_ONEE (nearest setting: SVC_ONE)" in _refusal(_Aliased)
+
+
+class _FileAliased(CommonSettings):
+    """Aliased fields on a class that keeps the _FILE source."""
+
+    model_config = SettingsConfigDict(env_file=None)
+    ONE: _Text = Field(None, validation_alias="SVC_ONE")
+    CHOICES: _Text = Field(None, validation_alias=AliasChoices("SVC_TWO", "SVC_THREE"))
+    BOTH: _Text = Field(None, alias="SVC_FOUR")
+
+
+def test_alias_file_keys_are_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An aliased field reads <ALIAS>_FILE, for each kind of alias."""
+    for key in ("SVC_ONE", "SVC_THREE", "SVC_FOUR"):
+        path = tmp_path / key.lower()
+        path.write_text(f"from-{key.lower()}", encoding="utf-8")
+        monkeypatch.setenv(f"{key}_FILE", str(path))
+    settings = _FileAliased(**VALID_SETTINGS_KWARGS)
+    assert (settings.ONE, settings.CHOICES, settings.BOTH) == (
+        "from-svc_one",
+        "from-svc_three",
+        "from-svc_four",
+    )
 
 
 def test_case_sensitive_class_refuses_another_case(
