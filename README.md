@@ -59,7 +59,7 @@ Install only what your service needs:
 | `[fastapi]` | `fastapi` | cookie helpers, `BaseController` |
 | `[config]` | `pydantic-settings` | `CommonSettings` base class |
 | `[events]` | `httpx` | fa-auth SSE event-stream client |
-| `[issuer]` | `httpx`, `packaging` | issuer `/meta` client and compatibility verdict |
+| `[issuer]` | `httpx`, `anyio`, `packaging` | issuer `/meta` client and compatibility verdict |
 | `[redis]` | `redis` | JTI blacklist (`AccessTokenBlacklist`) |
 | `[db]` | `sqlmodel`, `sqlalchemy` | `TimestampMixin`, DB error parsing |
 | `[mysql]` | `pymysql` | MySQL driver |

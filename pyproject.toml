@@ -97,6 +97,8 @@ all = [
     "pymysql>=1.2.0",
     "psycopg2-binary>=2.9.12",
     "prometheus-client>=0.25.0",
+    # The issuer extra's direct import — see the `issuer` extra.
+    "anyio>=4.0",
     "packaging>=24.0",
 ]
 # Development / test extras
