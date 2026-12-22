@@ -778,7 +778,8 @@ error names each key and the nearest setting, never a value. Always allowed:
 
 - a declared field (any case, unless the class sets `case_sensitive`; `env_prefix` and aliases
   are honoured);
-- `<FIELD>_FILE`, only while the class keeps the `_FILE` source. A subclass that replaces
+- `<FIELD>_FILE` (with `env_prefix` or an alias, `<PREFIX><FIELD>_FILE` or `<ALIAS>_FILE`:
+  the `_FILE` source reads the same names), only while the class keeps the `_FILE` source. A subclass that replaces
   `settings_customise_sources` without it sets `SECRET_FILE_SOURCE = False`, and such a key is
   then refused instead of ignored;
 - `SECRET_PROVIDER`, `VAULT_ADDR` and `VAULT_TOKEN`, which are classified: `SECRET_PROVIDER` is
