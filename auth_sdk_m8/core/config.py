@@ -86,6 +86,21 @@ VAULT_ENV_KEYS: Final[Tuple[str, ...]] = (
     "VAULT_ADDR",
     "VAULT_TOKEN",
 )
+#: Keys sentry_sdk (3.x) reads from the process environment itself. They share
+#: the ``SENTRY_DSN`` namespace but are not settings of this class, so the
+#: unknown-key check allows them by exact name; a typo of one is refused.
+SENTRY_SDK_ENV_KEYS: Final[Tuple[str, ...]] = (
+    "SENTRY_AGENT_HINTS",
+    "SENTRY_BAGGAGE",
+    "SENTRY_DEBUG",
+    "SENTRY_ENVIRONMENT",
+    "SENTRY_KEEP_ALIVE",
+    "SENTRY_PRINT_ENVELOPES",
+    "SENTRY_RELEASE",
+    "SENTRY_SPOTLIGHT",
+    "SENTRY_TRACE",
+    "SENTRY_USE_ENVIRONMENT",
+)
 #: Start of the refusal of a malformed Vault key.
 VAULT_SETTING_ERROR: Final[str] = "Invalid Vault setting"
 
@@ -416,6 +431,11 @@ class CommonSettings(BaseSettings):
     #: settings namespace (for example ``MEDIA_TEST_``). They are allowed; no
     #: field may start with one (the settings audit checks).
     RESERVED_ENV_PREFIXES: ClassVar[Tuple[str, ...]] = ()
+    #: Exact keys a library or platform of the service reads from the process
+    #: environment that fall in a settings namespace (for example a Kubernetes
+    #: service link such as ``API_PORT``). They are allowed by exact name; a
+    #: typo of one is refused. The Vault and sentry_sdk keys are always allowed.
+    ALLOWED_ENV_KEYS: ClassVar[Tuple[str, ...]] = ()
 
     @classmethod
     def declared_env_keys(cls) -> FrozenSet[str]:
@@ -1279,7 +1299,7 @@ def _env_key_policy(cls: "type[CommonSettings]") -> EnvKeyPolicy:
     return EnvKeyPolicy(
         cls.declared_env_keys(),
         file_source=cls.SECRET_FILE_SOURCE,
-        allowed=VAULT_ENV_KEYS,
+        allowed=(*VAULT_ENV_KEYS, *SENTRY_SDK_ENV_KEYS, *cls.ALLOWED_ENV_KEYS),
         reserved_prefixes=cls.RESERVED_ENV_PREFIXES,
         case_sensitive=bool(cls.model_config.get("case_sensitive")),
     )
