@@ -119,6 +119,8 @@ def _parse_document(body: bytes) -> IssuerMetaResult:
         document: object = json.loads(body)
     except ValueError:  # JSONDecodeError and UnicodeDecodeError
         return _invalid("issuer /meta body is not JSON")
+    except RecursionError:  # nesting past the decoder's limit (3.12, 3.13)
+        return _invalid("issuer /meta body is nested too deeply")
     if not isinstance(document, dict):
         return _invalid("issuer /meta body is not a JSON object")
     service = document.get("service")
