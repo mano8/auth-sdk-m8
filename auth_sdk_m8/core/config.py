@@ -52,7 +52,11 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from auth_sdk_m8.core.config_health import check_config_health as check_config_health
 from auth_sdk_m8.core.env_keys import EnvKeyPolicy, unknown_env_keys_message
@@ -278,28 +282,109 @@ def _field_env_names(settings_cls: type[BaseSettings]) -> List[Tuple[str, str, s
     return names
 
 
-def _build_file_secret_source(settings_cls: type[BaseSettings]) -> Any:
+def _dotenv_name(env_name: str, case_sensitive: bool) -> str:
+    """Return *env_name* as a dotenv source stores it (lower case unless sensitive)."""
+    return env_name if case_sensitive else env_name.lower()
+
+
+def _take_dotenv_file_keys(
+    settings_cls: type[BaseSettings], dotenv_source: Any
+) -> Dict[str, str]:
+    """Move the ``<NAME>_FILE`` keys of a dotenv source to the ``_FILE`` source.
+
+    A dotenv source returns a key that names no field as an extra input, which
+    ``extra="forbid"`` refuses: ``DB_PASSWORD_FILE`` in a ``.env`` file stopped
+    startup, although the same key passes in the process environment and a
+    compose stack that mounts its env file as ``.env`` holds it in both. The
+    ``_FILE`` forms of the declared names are taken out of the dotenv source
+    here and returned as ``{env name: path}``. A key that is itself a declared
+    name stays a field value, and a misspelt ``_FILE`` key names no field, so
+    the dotenv source still refuses it.
+    """
+    env_vars = getattr(dotenv_source, "env_vars", None)
+    if not isinstance(env_vars, Mapping):
+        return {}
+    case_sensitive = bool(settings_cls.model_config.get("case_sensitive"))
+    names = [env_name for _, env_name, _ in _field_env_names(settings_cls)]
+    declared = {_dotenv_name(name, case_sensitive) for name in names}
+    remaining = dict(env_vars)
+    taken: Dict[str, str] = {}
+    for name in names:
+        key = _dotenv_name(f"{name}_FILE", case_sensitive)
+        if key in declared or key not in remaining:
+            continue
+        path_str = remaining.pop(key)
+        if path_str:
+            taken[name] = path_str
+    dotenv_source.env_vars = remaining
+    return taken
+
+
+def _decode_file_value(
+    source: Any,
+    settings_cls: type[BaseSettings],
+    field_name: str,
+    env_name: str,
+    raw: str,
+) -> Any:
+    """Read a ``_FILE`` value as the same text in ``<FIELD>`` would be read.
+
+    *source* is the settings source the ``_FILE`` key came from. A structured
+    setting (a mapping, a list, a model) holds JSON, decoded by that source's
+    own rules, so ``NoDecode`` and union fields behave as in the environment.
+    The error names the key, never the file's contents.
+    """
+    if not isinstance(source, PydanticBaseSettingsSource):
+        return raw
+    field = settings_cls.model_fields[field_name]
+    try:
+        return source.prepare_field_value(field_name, field, raw, False)
+    except ValueError:
+        raise ValueError(
+            f"{env_name}_FILE does not hold valid JSON for the structured "
+            f"setting {field_name}."
+        ) from None
+
+
+def _build_file_secret_source(
+    settings_cls: type[BaseSettings],
+    env_source: Any = None,
+    dotenv_source: Any = None,
+) -> Any:
     """Return a settings source implementing the Docker/K8s `*_FILE` convention.
 
-    For any model field ``FOO``, if the environment defines ``FOO_FILE`` pointing
-    at a readable file, the file's stripped contents become the value of ``FOO``.
-    This lets the production overlay mount secrets under ``/run/secrets/*`` (Docker
-    secrets / SOPS / Vault agent / K8s) instead of inlining plaintext values into
-    env files. Field names are resolved once from the concrete settings subclass,
-    so every secret declared by a service is covered without an explicit allowlist.
-    File contents are never logged. The ``_FILE`` key follows the name the
-    field is read from, so a class with ``env_prefix`` or aliases reads
-    ``<PREFIX><FIELD>_FILE`` or ``<ALIAS>_FILE``: the names the unknown-key
-    check allows.
+    For any model field ``FOO``, if ``FOO_FILE`` points at a readable file, the
+    file's contents become the value of ``FOO``, read like the same text in
+    ``FOO`` itself: stripped, and decoded from JSON for a structured setting.
+    This lets the production overlay mount secrets under ``/run/secrets/*``
+    (Docker secrets / SOPS / Vault agent / K8s) instead of inlining plaintext
+    values into env files. Field names are resolved once from the concrete
+    settings subclass, so every secret declared by a service is covered
+    without an explicit allowlist. File contents are never logged. The
+    ``_FILE`` key follows the name the field is read from, so a class with
+    ``env_prefix`` or aliases reads ``<PREFIX><FIELD>_FILE`` or
+    ``<ALIAS>_FILE``: the names the unknown-key check allows.
+
+    The key is read from *dotenv_source*'s file first, then from the process
+    environment, the order of plain values (``settings_customise_sources``).
+    *env_source* and *dotenv_source* are the class's env and dotenv sources;
+    without them the key comes from the process environment only and the
+    contents stay text.
     """
     file_keys = tuple(_field_env_names(settings_cls))
+    from_dotenv = _take_dotenv_file_keys(settings_cls, dotenv_source)
 
     def _file_secret_source(_settings: Any = None) -> Dict[str, Any]:
         values: Dict[str, Any] = {}
-        for _, env_name, init_key in file_keys:
-            path_str = getenv(f"{env_name}_FILE")
+        for field_name, env_name, init_key in file_keys:
+            source, path_str = dotenv_source, from_dotenv.get(env_name)
+            if not path_str:
+                source, path_str = env_source, getenv(f"{env_name}_FILE")
             if path_str:
-                values[init_key] = _read_secret_file(path_str, env_name)
+                raw = _read_secret_file(path_str, env_name)
+                values[init_key] = _decode_file_value(
+                    source, settings_cls, field_name, env_name, raw
+                )
         return values
 
     return _file_secret_source
@@ -1298,10 +1383,13 @@ class CommonSettings(BaseSettings):
         secret file overrides a plaintext value in ``.env`` or the process
         environment — the production overlay sources secrets from files, not from
         inlined env values — while explicit constructor kwargs (tests) still win.
+        A ``<FIELD>_FILE`` key may sit in the ``.env`` file or the process
+        environment (the ``.env`` one first, as for plain values), and the
+        file is read like ``<FIELD>`` itself: a structured setting holds JSON.
         """
         sources: list[Any] = [
             init_settings,
-            _build_file_secret_source(_settings_cls),
+            _build_file_secret_source(_settings_cls, env_settings, dotenv_settings),
             dotenv_settings,
             env_settings,
             file_secret_settings,

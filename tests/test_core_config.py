@@ -2,10 +2,11 @@
 
 import sys
 from pathlib import Path
-from typing import ClassVar, Optional
+from typing import ClassVar, Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import BaseModel, Field, ValidationError
 from pydantic_settings import SettingsConfigDict
 
 from auth_sdk_m8.core.config import (
@@ -1405,6 +1406,187 @@ def test_file_secret_source_missing_file_fails_construction(
         ValueError, match="REDIS_PASSWORD_FILE points to a missing file"
     ):
         FileSettings()  # type: ignore[call-arg]
+
+
+# ── *_FILE: structured settings and dotenv files (3.6.2) ──────────────────────
+
+
+class _ConsumerEntry(BaseModel):
+    secret: str
+    scopes: List[str]
+
+
+class _StructuredSettings(CommonSettings):
+    """A service class with structured settings, read from no dotenv file."""
+
+    model_config = SettingsConfigDict(env_file=None)
+    ROUTE_WEIGHTS: Dict[str, int] = Field(default_factory=dict)
+    CONSUMER_TABLE: Dict[str, _ConsumerEntry] = Field(default_factory=dict)
+
+
+class _FileNamedSettings(CommonSettings):
+    """A class that declares both ``TOKEN`` and a field named ``TOKEN_FILE``."""
+
+    model_config = SettingsConfigDict(env_file=None)
+    TOKEN: Optional[str] = None
+    TOKEN_FILE: Optional[str] = None
+
+
+_CONSUMERS_JSON = (
+    '{"example-api": {"secret": "Aa1-consumer-secret-for-file-tests",'
+    ' "scopes": ["introspection"]}}'
+)
+
+
+def _set_valid_env(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> None:
+    for key, value in {**VALID_SETTINGS_KWARGS, **overrides}.items():
+        monkeypatch.setenv(key, str(value))
+    monkeypatch.delenv("SECRET_PROVIDER", raising=False)
+
+
+def _write(path: Path, text: str) -> str:
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def test_file_secret_source_decodes_a_structured_setting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A mapping or model setting reads JSON from its file, as from the env."""
+    _set_valid_env(monkeypatch)
+    monkeypatch.setenv("ROUTE_WEIGHTS_FILE", _write(tmp_path / "w", '{"a": 1}\n'))
+    monkeypatch.setenv("CONSUMER_TABLE_FILE", _write(tmp_path / "c", _CONSUMERS_JSON))
+
+    settings = _StructuredSettings()  # type: ignore[call-arg]
+
+    assert settings.ROUTE_WEIGHTS == {"a": 1}
+    assert settings.CONSUMER_TABLE["example-api"].scopes == ["introspection"]
+
+
+def test_file_secret_source_refuses_invalid_json_without_the_contents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_valid_env(monkeypatch)
+    contents = '{"example-api": {"secret": "Aa1-do-not-echo-this-value"'
+    monkeypatch.setenv("CONSUMER_TABLE_FILE", _write(tmp_path / "c", contents))
+
+    with pytest.raises(ValueError) as excinfo:
+        _StructuredSettings()  # type: ignore[call-arg]
+
+    message = str(excinfo.value)
+    assert "CONSUMER_TABLE_FILE does not hold valid JSON" in message
+    assert "do-not-echo" not in message
+    assert excinfo.value.__cause__ is None
+
+
+def test_file_secret_source_keeps_a_union_setting_as_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``Optional[List[str]]`` takes the comma form from a file, as from the env."""
+    _set_valid_env(monkeypatch)
+    monkeypatch.setenv(
+        "ALLOWED_HOSTS_FILE", _write(tmp_path / "h", "api.example.com,auth_service")
+    )
+
+    settings = _StructuredSettings()  # type: ignore[call-arg]
+
+    assert settings.ALLOWED_HOSTS == ["api.example.com", "auth_service"]
+
+
+def test_dotenv_file_key_is_read_not_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``<FIELD>_FILE`` in a .env file feeds the field instead of stopping startup.
+
+    A compose stack that mounts its env file as ``.env`` holds the key in the
+    dotenv file as well as in the process environment.
+    """
+    _set_valid_env(monkeypatch)
+    monkeypatch.delenv("REDIS_PASSWORD")
+    secret = _write(tmp_path / "redis", f"{VALID_REDIS_PASSWORD}\n")
+    dotenv = _write(
+        tmp_path / ".env",
+        f"REDIS_PASSWORD=WrongPlain1!\nREDIS_PASSWORD_FILE={secret}\n",
+    )
+
+    settings = _StructuredSettings(_env_file=dotenv)  # type: ignore[call-arg]
+
+    assert settings.REDIS_PASSWORD is not None
+    assert settings.REDIS_PASSWORD.get_secret_value() == VALID_REDIS_PASSWORD
+
+
+def test_dotenv_file_key_decodes_a_structured_setting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_valid_env(monkeypatch)
+    table = _write(tmp_path / "c", _CONSUMERS_JSON)
+    dotenv = _write(tmp_path / ".env", f"CONSUMER_TABLE_FILE={table}\n")
+
+    settings = _StructuredSettings(_env_file=dotenv)  # type: ignore[call-arg]
+
+    assert settings.CONSUMER_TABLE["example-api"].secret.startswith("Aa1-")
+
+
+def test_dotenv_file_key_comes_before_the_environment_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The .env key wins, as a plain .env value outranks the environment's."""
+    _set_valid_env(monkeypatch)
+    monkeypatch.setenv("ROUTE_WEIGHTS_FILE", _write(tmp_path / "env", '{"env": 1}'))
+    from_dotenv = _write(tmp_path / "dot", '{"dotenv": 2}')
+    dotenv = _write(tmp_path / ".env", f"ROUTE_WEIGHTS_FILE={from_dotenv}\n")
+
+    settings = _StructuredSettings(_env_file=dotenv)  # type: ignore[call-arg]
+
+    assert settings.ROUTE_WEIGHTS == {"dotenv": 2}
+
+
+def test_dotenv_empty_file_key_is_unset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_valid_env(monkeypatch)
+    dotenv = _write(tmp_path / ".env", "REDIS_PASSWORD_FILE=\n")
+
+    settings = _StructuredSettings(_env_file=dotenv)  # type: ignore[call-arg]
+
+    assert settings.REDIS_PASSWORD is not None
+    assert settings.REDIS_PASSWORD.get_secret_value() == VALID_REDIS_PASSWORD
+
+
+def test_dotenv_misspelt_file_key_is_still_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_valid_env(monkeypatch)
+    secret = _write(tmp_path / "redis", VALID_REDIS_PASSWORD)
+    dotenv = _write(tmp_path / ".env", f"REDIS_PASSWROD_FILE={secret}\n")
+
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        _StructuredSettings(_env_file=dotenv)  # type: ignore[call-arg]
+
+
+def test_dotenv_missing_file_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_valid_env(monkeypatch)
+    dotenv = _write(tmp_path / ".env", f"REDIS_PASSWORD_FILE={tmp_path / 'absent'}\n")
+
+    with pytest.raises(
+        ValueError, match="REDIS_PASSWORD_FILE points to a missing file"
+    ):
+        _StructuredSettings(_env_file=dotenv)  # type: ignore[call-arg]
+
+
+def test_dotenv_declared_name_ending_in_file_stays_a_field(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A field named ``TOKEN_FILE`` keeps its .env value; ``TOKEN`` is not read."""
+    _set_valid_env(monkeypatch)
+    dotenv = _write(tmp_path / ".env", "TOKEN_FILE=/srv/token-path\n")
+
+    settings = _FileNamedSettings(_env_file=dotenv)  # type: ignore[call-arg]
+
+    assert settings.TOKEN_FILE == "/srv/token-path"
+    assert settings.TOKEN is None
 
 
 # ── CommonSettings.settings_customise_sources ─────────────────────────────────
