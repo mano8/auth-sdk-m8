@@ -782,7 +782,7 @@
     ],
     "trusted_test_signing_key": "AuthSdkM8-Fixture_TrustedTestKey-2026-DoNotUseInProd!"
   },
-  "checksum_sha256": "00721871db1a7212ee3118ce158516fe84ac715a838bee467648c4b5a54249ca",
+  "checksum_sha256": "a742387d6cd12b84a0f421ef6ee5ce0ff06f2c52ec5ced8bfc66219e3b7cb88c",
   "jti_status_fixtures": {
     "unsupported_schema_version_response": {
       "active": true,
@@ -1200,7 +1200,7 @@
     }
   ],
   "schema_version": "2",
-  "sdk_version": "3.6.1",
+  "sdk_version": "3.6.2",
   "session_revoked_events": {
     "v1": {
       "event_type": "session.revoked",

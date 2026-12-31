@@ -11,6 +11,50 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [3.6.2] - 2027-01-01
+
+Patch release with two fixes to the `<FIELD>_FILE` convention, found while
+preparing `fa-auth-m8` `2.6.0`. A structured setting could not be read from a
+file, and a `<FIELD>_FILE` key in a `.env` file refused startup. No rule is
+stricter and the API is unchanged. Consumers pick it up through `fastapi-m8`
+`4.9.1`.
+
+### Changed
+
+- Dev and CI constraints (`constraints-all.txt`): `hypothesis` 6.165.0 →
+  6.179.0.
+- CI: `codecov/codecov-action` 7.1.1 → 7.2.0, `anchore/sbom-action`
+  0.24.3 → 0.24.4.
+
+### Fixed
+
+- **A structured setting can come from `<FIELD>_FILE`** (#162). The `_FILE`
+  source passed the file's text, so a mapping, list or model setting, such as
+  the issuer's `PRIVATE_API_CONSUMERS`, failed validation (`Input should be a
+  valid dictionary`). The contents are now read like the same text in
+  `<FIELD>`, through the source's `prepare_field_value`. A structured setting
+  holds JSON, and `NoDecode` and union fields behave as in the environment:
+  `ALLOWED_HOSTS` keeps its comma form. Invalid JSON refuses startup with
+  `<FIELD>_FILE does not hold valid JSON for the structured setting <FIELD>.`
+  The error carries no cause, so the contents never reach a traceback.
+- **A `<FIELD>_FILE` key may sit in the `.env` file** (#162). The `_FILE`
+  source read the process environment only, and the dotenv source returned
+  the key as an extra input, which `extra="forbid"` refuses (`Extra inputs are
+  not permitted`). A compose stack that passes its env file with `env_file:`
+  and also mounts it as `.env` holds every key in both places, so any `_FILE`
+  key stopped it. The `_FILE` forms of the declared names are now taken out
+  of the dotenv source and read by the `_FILE` source. The `.env` one comes
+  first, as for plain values. These are unchanged:
+  - a misspelt `_FILE` key in the `.env` file is still refused;
+  - a field whose own name ends in `_FILE` keeps its value;
+  - a class without the `_FILE` source (`SECRET_FILE_SOURCE = False`) still
+    refuses such keys.
+
+### Documentation
+
+- README: a *Secret files* paragraph covers the `<FIELD>_FILE` convention,
+  JSON for structured settings, the `.env` placement and the precedence.
+
 ## [3.6.1] - 2026-12-22
 
 Patch release with six fixes from a review of `3.5.0` and `3.6.0`. One rule is
