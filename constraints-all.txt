@@ -65,7 +65,7 @@ hatchling==1.31.0
     # via auth-sdk-m8 (pyproject.toml)
 httpcore==1.0.9
     # via httpx
-httpx==0.28.1
+httpx==0.29.0
     # via auth-sdk-m8 (pyproject.toml)
 hypothesis==6.179.0
     # via auth-sdk-m8 (pyproject.toml)
