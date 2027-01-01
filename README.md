@@ -822,7 +822,8 @@ def test_settings_audit() -> None:
 
 It fails on: a field with no class or several (`classification`); a secret-class field that is
 not a `SecretStr` (`secret-type`); `secret_fields`/`secret_keys`/`passwords` that differ from the
-classification (`secret-lists`); a secret visible in `repr`, `str` or a dump (`redaction`); two
+classification (`secret-lists`); a secret visible in `repr`, `str` or a dump, raw, percent-encoded
+or JSON-escaped (`redaction`); two
 secrets sharing a value (`distinct`); a malicious vector of a field's class that is accepted
 (`vector`); a refusal that repeats the refused value (`echo`); a process-environment key refused
 or allowed against its vector (`environment`); and a field under a reserved prefix

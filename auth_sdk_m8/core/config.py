@@ -948,10 +948,14 @@ class CommonSettings(BaseSettings):
             )
         return secret
 
-    @computed_field  # type: ignore[prop-decorator]
     @property
     def SQLALCHEMY_DATABASE_URI(self) -> str:
-        """Build the SQLAlchemy connection URI for the selected database."""
+        """Build the SQLAlchemy connection URI for the selected database.
+
+        The URI carries ``DB_PASSWORD``, so it is a plain property, not a
+        ``computed_field``: it stays out of the ``repr``, the ``str`` and every
+        dump, where ``DB_PASSWORD`` itself shows redacted.
+        """
         validated_password = self._validate_password("DB_PASSWORD", self.DB_PASSWORD)
         encoded_password = quote_plus(validated_password.get_secret_value())
         credentials = (

@@ -11,6 +11,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Security
+
+- **`SQLALCHEMY_DATABASE_URI` no longer shows `DB_PASSWORD`** (#173). It was a
+  `computed_field`, so the `repr()`, the `str()`, `model_dump()` and
+  `model_dump_json()` of every settings class carried the database password,
+  percent-encoded in the URI, while `DB_PASSWORD` itself showed `**********`.
+  Present since `0.1.0`. It is now a plain property:
+  `settings.SQLALCHEMY_DATABASE_URI` returns the same `str`, but it is no
+  longer a key of `model_dump()`; code that read it from a dump reads the
+  attribute. A service that printed or logged its settings, or whose error
+  tracker captured them, exposed the password: rotate `DB_PASSWORD` where that
+  output was kept.
+- **The settings audit finds an encoded secret** (#173). The `redaction` check
+  of `audit_instance` searched the rendered output for the raw value only, so
+  it missed the URI above (`!` becomes `%21`). It now also looks for the
+  percent-encoded (`quote`, `quote_plus`) and JSON-escaped forms, so a class
+  that rebuilds a secret into another rendered string fails the audit.
+
 ## [3.6.2] - 2027-01-01
 
 Patch release with two fixes to the `<FIELD>_FILE` convention, found while

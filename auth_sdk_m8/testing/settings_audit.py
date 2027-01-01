@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from importlib import resources
 from typing import Any, Final
 from unittest import mock
+from urllib.parse import quote, quote_plus
 
 from pydantic import BaseModel, SecretStr, ValidationError
 
@@ -275,8 +276,28 @@ def _secret_values(settings: BaseModel) -> dict[str, str]:
     return values
 
 
+def _rendered_forms(raw: str) -> set[str]:
+    """*raw* and the encodings a value derived from it may carry it in.
+
+    A connection URI percent-encodes a password (``!`` becomes ``%21``) and
+    a JSON dump escapes quotes and backslashes, so a search for the raw
+    value alone misses a secret rebuilt into another string.
+    """
+    return {
+        raw,
+        quote(raw),
+        quote(raw, safe=""),
+        quote_plus(raw),
+        json.dumps(raw, ensure_ascii=False)[1:-1],
+    }
+
+
 def audit_instance(settings: BaseModel) -> list[AuditFinding]:
-    """The runtime half of SV-S3 on a valid *settings* instance."""
+    """The runtime half of SV-S3 on a valid *settings* instance.
+
+    A secret fails ``redaction`` when its value, raw or encoded
+    (:func:`_rendered_forms`), appears in the ``repr``, the ``str`` or a dump.
+    """
     findings: list[AuditFinding] = []
     secrets = _secret_values(settings)
     rendered = "\n".join(
@@ -288,7 +309,7 @@ def audit_instance(settings: BaseModel) -> list[AuditFinding]:
         )
     )
     for name, raw in secrets.items():
-        if raw and raw in rendered:
+        if raw and any(form in rendered for form in _rendered_forms(raw)):
             findings.append(
                 AuditFinding("redaction", name, "the value appears in a dump")
             )
