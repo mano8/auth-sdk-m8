@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import ClassVar, Dict, List, Optional
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote_plus
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
@@ -25,6 +26,7 @@ from tests.conftest import (
     PROD_KEYS,
     RSA_PRIVATE_PEM,
     RSA_PUBLIC_PEM,
+    VALID_PASSWORD,
     VALID_REDIS_PASSWORD,
     VALID_SETTINGS_KWARGS,
     IsolatedSettings,
@@ -278,6 +280,29 @@ def test_common_settings_sqlalchemy_uri_mariadb() -> None:
     assert "mysql+pymysql" in uri
     assert "testuser" in uri
     assert "testdb" in uri
+
+
+def test_sqlalchemy_uri_stays_out_of_repr_and_dumps() -> None:
+    """The URI carries DB_PASSWORD: an attribute to read, never rendered."""
+    kwargs = {**VALID_SETTINGS_KWARGS, "SELECTED_DB": "Postgres", "DB_PORT": 5432}
+    s = IsolatedSettings(**kwargs)
+    encoded = quote_plus(VALID_PASSWORD)
+    # The test password holds a character the URI encodes ("!" -> "%21").
+    assert encoded != VALID_PASSWORD
+    assert encoded in s.SQLALCHEMY_DATABASE_URI
+    assert "SQLALCHEMY_DATABASE_URI" not in CommonSettings.model_computed_fields
+    assert "SQLALCHEMY_DATABASE_URI" not in s.model_dump()
+    rendered = "\n".join(
+        (
+            repr(s),
+            str(s),
+            str(s.model_dump()),
+            str(s.model_dump(mode="json")),
+            s.model_dump_json(),
+        )
+    )
+    assert VALID_PASSWORD not in rendered
+    assert encoded not in rendered
 
 
 def test_common_settings_selected_db_rejects_unsupported_dialect() -> None:

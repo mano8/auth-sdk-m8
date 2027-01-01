@@ -10,7 +10,10 @@ Covers:
 
 import json
 import os
+from collections.abc import Callable
+from functools import partial
 from typing import Annotated, Any, ClassVar, List, Optional, Tuple
+from urllib.parse import quote, quote_plus
 
 import pytest
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator, model_validator
@@ -24,6 +27,7 @@ from auth_sdk_m8.core.setting_classes import (
     SETTING_CLASSES,
     host,
     identifier,
+    secret_material,
     secret_transport,
 )
 from auth_sdk_m8.observability.settings import ObservabilitySettingsMixin
@@ -166,6 +170,32 @@ def test_instance_findings() -> None:
     assert AuditFinding("redaction", "A", "the value appears in a dump") in findings
     assert AuditFinding("distinct", "B", "shares its value with A") in findings
     assert audit_instance(_Leaky(A=_KEY_A, B=_KEY_B)) == [
+        AuditFinding("redaction", "A", "the value appears in a dump")
+    ]
+
+
+@pytest.mark.parametrize(
+    "encode",
+    [
+        quote,
+        partial(quote, safe=""),
+        quote_plus,
+        lambda raw: json.dumps(raw, ensure_ascii=False)[1:-1],
+    ],
+    ids=["quote", "quote-safe-none", "quote_plus", "json"],
+)
+def test_redaction_finds_an_encoded_secret(encode: Callable[[str], str]) -> None:
+    """A secret rebuilt into another string, such as a URI, is still found."""
+    raw = 'Aa1!/ "\\x'
+    assert encode(raw) != raw
+
+    class _Encoded(BaseModel):
+        A: Annotated[SecretStr, secret_material(r"[ -~]{8,64}", "printable text")]
+
+        def __repr__(self) -> str:
+            return f"_Encoded({encode(self.A.get_secret_value())})"
+
+    assert audit_instance(_Encoded(A=raw)) == [
         AuditFinding("redaction", "A", "the value appears in a dump")
     ]
 
