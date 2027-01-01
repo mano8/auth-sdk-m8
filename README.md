@@ -767,6 +767,15 @@ also refuses NUL and other control characters, and a blank optional value reads 
 classification. A subclass that adds a field declares its class the same way; a subclass secret
 joins the distinctness check automatically.
 
+**Secret files (`<FIELD>_FILE`).** Any setting `FOO` can come from a file:
+`FOO_FILE=/run/secrets/foo` makes the file's contents the value of `FOO`, read like the same
+text in `FOO` itself. A structured setting (a mapping, a list, a model) therefore holds JSON. A
+missing file or invalid JSON refuses startup, and the error names the key, never the contents. The
+key may sit in the process environment or in the `.env` file, the `.env` one first, as for
+plain values. A compose stack that mounts its env file as `.env` can therefore hold it, while a
+misspelt `_FILE` key in the `.env` file is still refused. A file outranks a plain value from
+either; constructor arguments outrank both.
+
 **Unknown keys (`auth_sdk_m8.core.env_keys`).** `CommonSettings` declares `extra="forbid"`, which
 refuses an undeclared key in a dotenv file, the init arguments or Vault. pydantic-settings never
 checks the process environment, which is how compose passes an `env_file` to a container, so a
