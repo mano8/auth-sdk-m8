@@ -21,10 +21,13 @@ stricter and the API is unchanged. Consumers pick it up through `fastapi-m8`
 
 ### Changed
 
-- Dev and CI constraints (`constraints-all.txt`): `hypothesis` 6.165.0 →
-  6.179.0.
-- CI: `codecov/codecov-action` 7.1.1 → 7.2.0, `anchore/sbom-action`
-  0.24.3 → 0.24.4.
+- Runtime constraints (`constraints.txt`): `httpx` 0.28.1 → 0.29.0 (#165).
+  The `httpx>=0.28.1` floor of the `events`, `issuer` and `all` extras is
+  unchanged.
+- Dev and CI constraints (`constraints-all.txt`): `httpx` 0.28.1 → 0.29.0
+  (#165), `hypothesis` 6.165.0 → 6.179.0 (#167).
+- CI: `codecov/codecov-action` 7.1.1 → 7.2.0 (#164), `anchore/sbom-action`
+  0.24.3 → 0.24.4 (#166).
 
 ### Fixed
 
